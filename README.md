@@ -85,6 +85,7 @@ Release process notes live in [docs/RELEASING.md](./docs/RELEASING.md).
 | `@xtandard/lib/policy`                 | Authorization rule combinators (`and`/`or`/`within`/…)   | none                                |
 | `@xtandard/lib/policy/temporal`        | `within` for Temporal values and ISO durations           | `@js-temporal/polyfill`             |
 | `@xtandard/lib/policy/permix`          | Roles + assignable permissions → typed permix `Ability`  | `permix`                            |
+| `@xtandard/lib/policy/rebac`           | Relationship (ReBAC) schema + checker, storage injected  | none                                |
 | `@xtandard/lib/web`                    | Browser/FormData utilities                               | `up-fetch`                          |
 | `@xtandard/lib/tanstack`               | nuqs-style URL query state (TanStack Router)             | `react`, `@tanstack/react-router`   |
 | `@xtandard/lib/tanstack/server`        | Framework-free parsers/serializer/loader                 | none                                |
@@ -533,7 +534,8 @@ db.select().from(t).where(where);
 Authorization rules as composable predicates, and a typed role/permission layer on
 [permix](https://permix.letstri.dev). **Full guide: [docs/POLICY.md](./docs/POLICY.md).**
 Covers RBAC (roles + per-user grants), ABAC (attribute predicates) and PBAC (composed policies);
-ReBAC by passing loaded relationships as data ([models](./docs/POLICY.md#access-control-models-rbac-abac-pbac-and-rebac)).
+and ReBAC (a relation schema + checker over your stored relationships)
+([models](./docs/POLICY.md#access-control-models-rbac-abac-pbac-and-rebac)).
 
 - **Combinators** (`@xtandard/lib/policy`, zero deps): `and`, `or`, `not`, `none`, `atLeast`,
   `atMost`, `exactly`, `xor`, `when`, `unless`, plus `fieldEquals`, `within` and `hasRole`. Sync
@@ -546,6 +548,9 @@ ReBAC by passing loaded relationships as data ([models](./docs/POLICY.md#access-
   `can`/`cannot`, `checkUnknown` and `explain` for untyped HTTP input, and `canAsync` for rules
   marked `asyncRule`. A rule that returns a Promise never allows: it denies and throws
   `AsyncRuleError`.
+- **ReBAC** (`@xtandard/lib/policy/rebac`, zero deps): `defineRelations` with `direct`/`computed`/
+  `from`/`union`/`intersection`/`exclusion`, and `createRelationChecker(schema, { read })` →
+  `check`/`explain` over relationships you store (sync reader → sync checks; async → `MaybePromise`).
 
 ```ts
 import { defineAuthorization } from "@xtandard/lib/policy/permix";
