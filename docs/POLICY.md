@@ -79,6 +79,71 @@ const ability = authorization.createAbility(user, { permissions: await loadGrant
 ability.can("post.edit", post); // typed path and data
 ```
 
+## Access-control models: RBAC, ABAC, PBAC and ReBAC
+
+The four common models are not competing choices; real apps mix them, and the pieces here compose:
+
+| Model                          | The question it answers                                                         | Here                                                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **RBAC** (role-based)          | "What may an _editor_ do?"                                                      | `defineAuthorization`'s per-role rules, `hasRole`, and per-user grants (`assignable` + `permissions`) for exceptions                |
+| **ABAC** (attribute-based)     | "May this user act on a resource _with these attributes_?"                      | predicates over the resource, the user and the context: `fieldEquals`, `within`, any `(post) => …`, app context in `ctx`            |
+| **PBAC** (policy-based)        | "Does the request satisfy _this policy_?"                                       | policies written as code and composed with `and`/`or`/`not`/`when`/`unless`/`atLeast`/…                                             |
+| **ReBAC** (relationship-based) | "Is Ana an editor of this doc, directly or through a group or a parent folder?" | today: load the relationship and pass it as data (below). A relationship graph evaluator is planned as `@xtandard/lib/policy/rebac` |
+
+**RBAC.** Each role gets its rules; a user's role picks them. Per-user grants cover the exceptions
+without inventing a role per person:
+
+```ts
+rules: {
+  viewer: () => ({ report: { view: true, export: false } }),
+  analyst: ({ permissions }, { hasPermission }) => ({
+    report: { view: true, export: hasPermission(permissions, "report:export") }, // granted per user
+  }),
+}
+```
+
+**ABAC.** Rules read attributes of the resource (`post.authorId`, `post.status`), of the user
+(`user.department`) and of the environment (`ctx.now`, `ctx.region`, a feature flag):
+
+```ts
+edit: and(
+  fieldEquals(user!.id, { field: "authorId" }),
+  (post) => post.status !== "archived",
+  () => ctx.region === "eu",
+),
+```
+
+**PBAC.** A policy is a named, composed rule you can test on its own and reuse across roles and
+resources:
+
+```ts
+const authorWithinTwoHours = (user: User) =>
+  and<Post>(fieldEquals(user.id, { field: "authorId" }), within(2 * 3_600_000));
+const notLocked = not<Post>((post) => post.locked);
+
+const canEditPost = (user: User) =>
+  or<Post>(hasRole(user, "admin"), and(authorWithinTwoHours(user), notLocked));
+```
+
+**ReBAC.** Access follows relationships: memberships, sharing, ownership, parent folders. With the
+pieces above, **load the relationships a decision needs and pass them as data or `ctx`**; that is
+enough when hierarchies are shallow (a workspace and its resources):
+
+```ts
+const memberships = await db.workspaceRoles(user.id); // Map<workspaceId, "owner" | "member">
+const ability = authorization.createAbility(user, { ctx: { memberships } });
+
+// in the rules:
+edit: (doc) => ctx.memberships.get(doc.workspaceId) === "owner",
+```
+
+What this doesn't give you is relationship _inheritance_ (viewer of a folder → viewer of every doc
+in it, member of a group that was shared the doc) or "which docs can Ana see?". That needs a
+relationship graph: a typed relation schema and a `check` that walks stored relationships, which
+is what `@xtandard/lib/policy/rebac` will provide (storage injected), with
+[`@xtandard/permissions`](https://github.com/xantiagoma/xtandard-permissions) storing the
+relationships and listing what a user can access.
+
 ## Combinators
 
 A **rule** is a `boolean`, or a predicate `(data) => boolean`. Combinators take rules and return a
