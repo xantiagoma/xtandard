@@ -240,6 +240,36 @@ export const sidebar: Item[] = [
     ],
   },
   {
+    label: "Policy",
+    items: [
+      {
+        slug: "policy",
+        src: "docs/POLICY.md",
+        intro: true,
+        sections: ["Quick start", "Combinators", "Sync and async", "Time windows"],
+        label: "Overview",
+      },
+      {
+        slug: "policy/permix",
+        src: "docs/POLICY.md",
+        title: "Policy: roles and permissions with permix",
+        sections: [
+          "Roles and permissions with permix",
+          "Untyped input (HTTP)",
+          "Async rules (escape hatch)",
+        ],
+        label: "Roles & permissions (permix)",
+      },
+      {
+        slug: "policy/reference",
+        src: "docs/POLICY.md",
+        title: "Policy: reference",
+        sections: ["How it fits with other xtandard packages", "API reference", "Gotchas & FAQ"],
+        label: "Reference & FAQ",
+      },
+    ],
+  },
+  {
     label: "TanStack URL state",
     items: [{ slug: "tanstack", src: "docs/TANSTACK.md", label: "Overview" }],
   },

@@ -82,6 +82,9 @@ Release process notes live in [docs/RELEASING.md](./docs/RELEASING.md).
 | `@xtandard/lib/filters/tanstack-table` | TanStack Table state ⇄ filters, sort, pagination         | none                                |
 | `@xtandard/lib/filters/postgrest`      | PostgREST / Supabase query params from filters           | none                                |
 | `@xtandard/lib/filters/elasticsearch`  | Elasticsearch / OpenSearch Query DSL from filters        | none                                |
+| `@xtandard/lib/policy`                 | Authorization rule combinators (`and`/`or`/`within`/…)   | none                                |
+| `@xtandard/lib/policy/temporal`        | `within` for Temporal values and ISO durations           | `@js-temporal/polyfill`             |
+| `@xtandard/lib/policy/permix`          | Roles + assignable permissions → typed permix `Ability`  | `permix`                            |
 | `@xtandard/lib/web`                    | Browser/FormData utilities                               | `up-fetch`                          |
 | `@xtandard/lib/tanstack`               | nuqs-style URL query state (TanStack Router)             | `react`, `@tanstack/react-router`   |
 | `@xtandard/lib/tanstack/server`        | Framework-free parsers/serializer/loader                 | none                                |
@@ -525,6 +528,48 @@ db.select().from(t).where(where);
 | `@xtandard/lib/filters/postgrest`                    | `buildParams` → PostgREST query params, `buildOrder`, `createPostgrestKeyset`                               | [src](./src/filters/postgrest.ts)     |
 | `@xtandard/lib/filters/elasticsearch`                | `buildQuery` → Query DSL clause, `buildSort`, `createElasticsearchKeyset`                                   | [src](./src/filters/elasticsearch.ts) |
 
+## Policy (`@xtandard/lib/policy`)
+
+Authorization rules as composable predicates, and a typed role/permission layer on
+[permix](https://permix.letstri.dev). **Full guide: [docs/POLICY.md](./docs/POLICY.md).**
+
+- **Combinators** (`@xtandard/lib/policy`, zero deps): `and`, `or`, `not`, `none`, `atLeast`,
+  `atMost`, `exactly`, `xor`, `when`, `unless`, plus `fieldEquals`, `within` and `hasRole`. Sync
+  rules give a sync predicate; an async rule makes it a Promise. Rules run one at a time and stop
+  as soon as the answer is known, in both colors.
+- **Temporal** (`@xtandard/lib/policy/temporal`): `within("PT2H")`, `within("P1M")` over any
+  `DateLike`.
+- **permix** (`@xtandard/lib/policy/permix`): `defineAuthorization` (roles, guest and default role,
+  an `assignable` list that types the permissions, per-role rules) → a per-user `Ability` with
+  `can`/`cannot`, `checkUnknown` and `explain` for untyped HTTP input, and `canAsync` for rules
+  marked `asyncRule`. A rule that returns a Promise never allows: it denies and throws
+  `AsyncRuleError`.
+
+```ts
+import { defineAuthorization } from "@xtandard/lib/policy/permix";
+
+const authorization = defineAuthorization<Definition, User>()({
+  roles: ["guest", "member", "admin"],
+  guestRole: "guest",
+  defaultRole: "member",
+  assignable: ["post:moderate"],
+  rules: {
+    guest: () => ({ post: { create: false, edit: () => false } }),
+    member: ({ user, permissions }, { or, fieldEquals, hasPermission }) => ({
+      post: {
+        create: true,
+        edit: or<Post>(fieldEquals(user!.id, { field: "authorId" }), () =>
+          hasPermission(permissions, "post:moderate"),
+        ),
+      },
+    }),
+    admin: () => ({ post: { create: true, edit: () => true } }),
+  },
+});
+
+authorization.createAbility(user, { permissions: grants }).can("post.edit", post);
+```
+
 ## Recommended Libraries
 
 Libraries we use and recommend alongside xtandard. They're not re-exported: install them directly.
@@ -762,6 +807,7 @@ Authentication and authorization.
   - Why: The core is about 6 KB minified and gzipped, rules can be serialized and shared with the frontend, and there are integrations for React, Vue, Angular, Mongoose and Prisma.
 - **permix**: Type-safe permissions from one typed schema, framework-agnostic, on the client and the server. [GitHub](https://github.com/letstri/permix) · [npm](https://www.npmjs.com/package/permix) · [docs](https://permix.letstri.dev) · MIT
   - Why: Lightweight, and a permission that is misspelled or missing is a TypeScript error. Integrations exist for UI frameworks, SSR hydration and server middleware.
+  - Pairs with `@xtandard/lib/policy/permix`: `defineAuthorization` adds roles, a typed list of assignable permissions and composable rule helpers on top of permix, and builds each user's `Ability`; `checkUnknown` and `explain` validate untyped paths from HTTP input.
 
 ### Payments
 
