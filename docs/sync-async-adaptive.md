@@ -7,7 +7,7 @@ types**.
 
 Used by: [`createCursorCodec`](../src/cursor-codec.ts),
 [`createPaginator`](../src/pagination.ts), [`tryCatch`](../src/try-catch.ts),
-[`collect`](../src/collect.ts), [`enumerate`](../src/enumerate.ts),
+[`collect`](../src/collect.ts), [`enumerate`](../src/enumerate.ts), the [`policy`](../src/policy/combinators.ts) combinators,
 [`resolveFieldOptions`](../src/filters/resource-options.ts) — a resource field's
 options may be a static list or a sync/async getter (`FieldOptions`).
 
@@ -44,6 +44,47 @@ For FP readers: `chainMaybePromise` is monadic `flatMap` where the monad is
 5. **Throw programmer errors synchronously.** Misconfiguration (missing
    capability, invalid options) throws immediately in both colors. Only
    _data_ errors follow the value's color (sync throw vs rejected Promise).
+
+### What the guarantee is (and isn't)
+
+The guarantee is per **instance**, and it is asymmetric:
+
+- **A sync instance is always sync.** Every call returns a plain value, for any
+  data. This is the strong half: no `await`, no microtask, ever.
+- **An async instance returns `MaybePromise<T>`.** That type is honest: on some
+  calls the value is plain. A combinator that short-circuits before it reaches
+  its async piece has no Promise to return (`and(false, asyncRule)` answers
+  `false` synchronously), and a codec over a cache may answer from memory.
+
+So an async-colored instance _does_ vary per call, within what its type says.
+That is not Zalgo. Zalgo is an API whose signature hides whether it is sync or
+async, so callers can't write correct code. Here the type says "a value or a
+Promise", and rule 4 makes the correct call obvious: `await` it, and both paths
+give the same answer.
+
+What the types can't catch is a caller who skips the `await`:
+
+```ts
+const canEdit = and<Post>(isSignedIn, async (post) => db.isEditor(user.id, post.id));
+
+if (canEdit(post)) {
+  // ✗ compiles: `boolean | PromiseLike<boolean>` is allowed in a condition,
+  //   and a Promise is always truthy, so this branch runs even when the answer is false
+}
+if (await canEdit(post)) {
+  // ✓
+}
+```
+
+Two defenses:
+
+- **Lint for it.** Enable `no-misused-promises` (typescript-eslint; oxlint has it in
+  its type-aware mode). It flags a Promise-typed value used as a condition.
+- **Where a forgotten `await` is a security bug, don't hand out `MaybePromise`.**
+  Split the API instead: a sync-only function plus an always-async one.
+  `@xtandard/lib/policy/permix` does this: `can()` is sync only (a rule that
+  returns a Promise throws `AsyncRuleError` and never allows) and `canAsync()`
+  always returns a `Promise`. See [Policy: authorization rules](./POLICY.md).
 
 ## Building Blocks (all in core)
 

@@ -867,6 +867,28 @@ TypeID.fromString(id.toString(), "user").toUUID(); // "01a1fc02-91d6-7ffd-…"`,
       "Type-safe permissions from one typed schema, framework-agnostic, on the client and the server.",
     why: "Lightweight, and a permission that is misspelled or missing is a TypeScript error. Integrations exist for UI frameworks, SSR hydration and server middleware.",
     license: "MIT",
+    pairsWith: [
+      {
+        module: "@xtandard/lib/policy/permix",
+        how: "`defineAuthorization` adds roles, a typed list of assignable permissions and composable rule helpers on top of permix, and builds each user's `Ability`; `checkUnknown` and `explain` validate untyped paths from HTTP input.",
+        example: `import { defineAuthorization } from "@xtandard/lib/policy/permix";
+
+const authorization = defineAuthorization<Definition, User>()({
+  roles: ["guest", "member"],
+  guestRole: "guest",
+  defaultRole: "member",
+  assignable: ["report:export"],
+  rules: {
+    guest: () => ({ report: { export: false } }),
+    member: ({ permissions }, { hasPermission }) => ({
+      report: { export: hasPermission(permissions, "report:export") },
+    }),
+  },
+});
+
+authorization.createAbility(user, { permissions: grants }).can("report.export");`,
+      },
+    ],
   },
 
   // ---- Payments -----------------------------------------------------------------------------
