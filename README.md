@@ -558,7 +558,7 @@ const authorization = defineAuthorization<Definition, User>()({
     member: ({ user, permissions }, { or, fieldEquals, hasPermission }) => ({
       post: {
         create: true,
-        edit: or<Post>(fieldEquals(user!.id, { field: "authorId" }), () =>
+        edit: or(fieldEquals(user!.id, { field: "authorId" }), () =>
           hasPermission(permissions, "post:moderate"),
         ),
       },

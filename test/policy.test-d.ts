@@ -143,3 +143,25 @@ const withCtx = defineAuthorization<Def, { id: string }, { locked: boolean }>()(
 withCtx.createAbility(undefined, { ctx: { locked: false } });
 // @ts-expect-error ctx is required
 withCtx.createAbility(undefined);
+
+// Inside a rules tree the data type comes from the definition: no `<Post>` needed.
+defineAuthorization<Def, { id: string }>()({
+  roles: ["guest", "member"],
+  guestRole: "guest",
+  defaultRole: "member",
+  assignable: ["post:moderate"],
+  rules: {
+    guest: () => ({ post: { create: false, edit: () => false } }),
+    member: ({ user, permissions }, { or: anyOf, fieldEquals: eq, hasPermission }) => ({
+      post: {
+        create: true,
+        edit: anyOf(eq(user!.id, { field: "authorId" }), () =>
+          hasPermission(permissions, "post:moderate"),
+        ),
+      },
+    }),
+  },
+});
+// Outside one there is no context: the data is unknown.
+// @ts-expect-error `post` is unknown without `<Post>` or a parameter annotation
+and(true, (post) => post.authorId === "a");

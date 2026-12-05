@@ -506,7 +506,7 @@ export interface Authorization<
  *     member: ({ user, permissions }, { or, fieldEquals, hasPermission }) => ({
  *       post: {
  *         create: true,
- *         edit: or<Post>(fieldEquals(user!.id, { field: "authorId" }), hasPermission(permissions, "post:moderate")),
+ *         edit: or(fieldEquals(user!.id, { field: "authorId" }), () => hasPermission(permissions, "post:moderate")),
  *       },
  *     }),
  *     admin: () => ({ post: { create: true, edit: true } }),

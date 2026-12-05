@@ -65,7 +65,7 @@ export const authorization = defineAuthorization<Definition, User>()({
     member: ({ user, permissions }, { or, fieldEquals, hasPermission }) => ({
       post: {
         create: true,
-        edit: or<Post>(fieldEquals(user!.id, { field: "authorId" }), () =>
+        edit: or(fieldEquals(user!.id, { field: "authorId" }), () =>
           hasPermission(permissions, "post:moderate"),
         ),
       },
@@ -96,6 +96,13 @@ predicate, so they nest:
 | `xor(...rules)`           | exactly one rule passes               | the second passing rule                  |
 | `when(condition, rule)`   | `condition` passes and so does `rule` | `rule` isn't run when `condition` fails  |
 | `unless(condition, rule)` | `condition` fails and `rule` passes   | `rule` isn't run when `condition` passes |
+
+**When to write `<T>`.** Inside a permix rules tree you don't: the definition already says the
+action receives a `Post`, so `edit: or(fieldEquals(user.id, { field: "authorId" }), …)` infers
+`Post` from where it's used. Outside one, nothing tells TypeScript what the data is, so either name
+it once on the outer combinator (`or<Post>(…)`) or annotate a predicate's parameter
+(`(post: Post) => …`); otherwise the data is `unknown` and `fieldEquals` can't check the field
+name.
 
 `and` and `or` also take one iterable or iterator of rules, sync or async (`and(rules)`), which is
 handy for rules built at runtime. An `Iterable` (an array, a `Set`, an object with
