@@ -246,7 +246,13 @@ export const sidebar: Item[] = [
         slug: "policy",
         src: "docs/POLICY.md",
         intro: true,
-        sections: ["Quick start", "Combinators", "Sync and async", "Time windows"],
+        sections: [
+          "Quick start",
+          "Access-control models: RBAC, ABAC, PBAC and ReBAC",
+          "Combinators",
+          "Sync and async",
+          "Time windows",
+        ],
         label: "Overview",
       },
       {

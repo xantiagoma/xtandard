@@ -532,6 +532,8 @@ db.select().from(t).where(where);
 
 Authorization rules as composable predicates, and a typed role/permission layer on
 [permix](https://permix.letstri.dev). **Full guide: [docs/POLICY.md](./docs/POLICY.md).**
+Covers RBAC (roles + per-user grants), ABAC (attribute predicates) and PBAC (composed policies);
+ReBAC by passing loaded relationships as data ([models](./docs/POLICY.md#access-control-models-rbac-abac-pbac-and-rebac)).
 
 - **Combinators** (`@xtandard/lib/policy`, zero deps): `and`, `or`, `not`, `none`, `atLeast`,
   `atMost`, `exactly`, `xor`, `when`, `unless`, plus `fieldEquals`, `within` and `hasRole`. Sync
