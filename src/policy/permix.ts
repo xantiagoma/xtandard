@@ -1,4 +1,4 @@
-import type { CheckerFn, Definition, Rules, RulesPaths } from "permix";
+import type { CheckerFn, DataAtPath, Definition, Rules, RulesPaths } from "permix";
 
 import { createPermix } from "permix";
 
@@ -118,6 +118,8 @@ export interface RuleHelpers<TPermission extends string = string> {
   ) => boolean;
   /** Asserts a value is not `null`/`undefined` (throws `AssertError`; permix then denies). */
   assertNotNull: typeof assertNotNull;
+  /** Marks an asynchronous rule, evaluated only by `canAsync` (see {@link asyncRule}). */
+  asyncRule: typeof asyncRule;
 }
 
 const ruleHelpers: RuleHelpers<any> = {
@@ -137,7 +139,47 @@ const ruleHelpers: RuleHelpers<any> = {
   hasPermission,
   hasAssignedPermission,
   assertNotNull,
+  asyncRule: ((rule: (data: unknown) => MaybePromise<boolean>) =>
+    asyncRule(rule)) as typeof asyncRule,
 };
+
+// ─── Async rules (for canAsync only) ───────────────────────────────────────────────────────────
+
+const ASYNC_RULE: unique symbol = Symbol.for("@xtandard/lib/policy/asyncRule");
+
+/**
+ * A rule that may answer asynchronously, made with {@link asyncRule}. Typed as a permix rule so it
+ * fits the rules tree, but only `canAsync` / `checkUnknownAsync` / `explainAsync` evaluate it:
+ * `can()` throws {@link AsyncRuleError} without calling it.
+ */
+export type AsyncRule<TData = void> = ((data: TData) => boolean) & {
+  readonly [ASYNC_RULE]: (data: TData) => MaybePromise<boolean>;
+};
+
+/**
+ * Mark a rule as asynchronous. An escape hatch: prefer loading data first and keeping rules pure
+ * (async rules can't run in a render or in `dehydrate`, and hide a query per check). A plain
+ * function that returns a Promise is a type error in the rules tree; wrap it in `asyncRule` and
+ * check that path with `canAsync`.
+ *
+ * @example
+ * ```ts
+ * edit: asyncRule(async (post: Post) => post.authorId === user.id || (await db.isEditor(user.id, post.id))),
+ * ```
+ */
+export function asyncRule(rule: () => MaybePromise<boolean>): AsyncRule<void>;
+export function asyncRule<TData>(rule: (data: TData) => MaybePromise<boolean>): AsyncRule<TData>;
+export function asyncRule<TData>(rule: (data: TData) => MaybePromise<boolean>): AsyncRule<TData> {
+  const marked = (() => {
+    throw new AsyncRuleError("(asyncRule)");
+  }) as unknown as AsyncRule<TData>;
+  Object.defineProperty(marked, ASYNC_RULE, { value: rule });
+  return marked;
+}
+
+/** True when `value` was made by {@link asyncRule}. */
+export const isAsyncRule = (value: unknown): value is AsyncRule<any> =>
+  typeof value === "function" && ASYNC_RULE in value;
 
 // ─── Async-rule guard ──────────────────────────────────────────────────────────────────────────
 
@@ -166,6 +208,12 @@ const guardRules = (
   path: string,
   onAsync: (error: AsyncRuleError) => void,
 ): unknown => {
+  if (isAsyncRule(node)) {
+    return () => {
+      onAsync(new AsyncRuleError(path));
+      return false;
+    };
+  }
   if (typeof node === "function") {
     return (...args: unknown[]) => {
       const result = (node as (...a: unknown[]) => unknown)(...args);
@@ -241,6 +289,27 @@ const explainAtPath = (rules: unknown, path: string, data: unknown) => {
   return { type: result === true ? "allowed" : "denied", decidedBy: "predicate" } as const;
 };
 
+const explainAtPathAsync = async (rules: unknown, path: string, data: unknown) => {
+  let node: unknown = rules;
+  for (const key of path.split(".")) {
+    if (!isRecord(node) || !Object.hasOwn(node, key)) {
+      return { type: "unknown_path", decidedBy: "missing" } as const;
+    }
+    node = node[key];
+  }
+  if (typeof node === "boolean") {
+    return { type: node ? "allowed" : "denied", decidedBy: "constant" } as const;
+  }
+  if (typeof node !== "function") return { type: "unknown_path", decidedBy: "missing" } as const;
+  const rule = isAsyncRule(node) ? node[ASYNC_RULE] : (node as (value: unknown) => unknown);
+  try {
+    const result = await rule(data);
+    return { type: result === true ? "allowed" : "denied", decidedBy: "predicate" } as const;
+  } catch (error) {
+    return { type: "denied", decidedBy: "threw", error } as const;
+  }
+};
+
 /**
  * Walk a rules tree by dot-path and evaluate the leaf with `data`. Never throws for bad input:
  * an unknown path is `unknown_path`, a rule that throws (e.g. on malformed data) is `denied`, and
@@ -258,6 +327,18 @@ export function checkRulesAtPath(input: {
   data?: unknown;
 }): UnknownCheckResult {
   return { type: explainAtPath(input.rules, input.path, input.data).type };
+}
+
+/**
+ * Like {@link checkRulesAtPath}, awaiting the rule: evaluates {@link asyncRule}s and rules that
+ * return a Promise. An unknown path, a rule that throws or rejects, and anything but `true` deny.
+ */
+export async function checkRulesAtPathAsync(input: {
+  rules: unknown;
+  path: string;
+  data?: unknown;
+}): Promise<UnknownCheckResult> {
+  return { type: (await explainAtPathAsync(input.rules, input.path, input.data)).type };
 }
 
 // ─── defineAuthorization ───────────────────────────────────────────────────────────────────────
@@ -304,6 +385,9 @@ export interface AuthorizationConfig<
   };
 }
 
+/** The user shape {@link defineAuthorization} assumes unless you pass your own `TUser`. */
+export type DefaultUser = { id: string; role?: unknown };
+
 /** The facts an ability is built from: assigned permissions and app context. */
 export type AbilityFacts<TPermission extends string, TCtx> = {
   /** Assigned permissions; anything not in `assignable` is ignored. */
@@ -336,6 +420,23 @@ export interface Ability<
    * playgrounds and audit logs.
    */
   explain: (input: { path: string; data?: unknown }) => CheckExplanation<TRole, TPermission>;
+  /**
+   * Async check: walks the rules like `checkUnknown` but awaits the rule, so {@link asyncRule}s
+   * are evaluated. An unknown path or a rule that throws/rejects → `false`. Special paths
+   * (`~any`/`~all`) are not supported (→ `false`). An escape hatch: prefer `can` over data you
+   * loaded first.
+   */
+  canAsync: <P extends RulesPaths<TDefinition>>(
+    path: P,
+    ...data: DataAtPath<TDefinition, P>
+  ) => Promise<boolean>;
+  /** `checkUnknown` that awaits the rule (evaluates {@link asyncRule}s). Never rejects on bad input. */
+  checkUnknownAsync: (input: { path: string; data?: unknown }) => Promise<UnknownCheckResult>;
+  /** `explain` that awaits the rule (evaluates {@link asyncRule}s). */
+  explainAsync: (input: {
+    path: string;
+    data?: unknown;
+  }) => Promise<CheckExplanation<TRole, TPermission>>;
   /** The user, or `undefined` for a guest. */
   user: TUser | undefined;
   /** The resolved role. */
@@ -380,8 +481,10 @@ export interface Authorization<
  * Define an app's authorization once: roles, assignable permissions and the permix rules of each
  * role. Returns factories for a user's rules and ability.
  *
- * Curried so the permix definition is explicit while roles, permissions, user and context types
- * are inferred: `defineAuthorization<MyDefinition>()({ ... })`.
+ * Curried: the first call takes the explicit types (the permix definition, then optionally the
+ * user type, default `{ id: string; role?: unknown }`, and the app context type, default none);
+ * the second call infers roles and permissions from `roles` and `assignable`:
+ * `defineAuthorization<MyDefinition, User, { db: Db }>()({ ... })`.
  *
  * Rules must be synchronous; a rule that returns a Promise denies and throws
  * {@link AsyncRuleError}. Load what rules need first and pass it as `ctx`.
@@ -390,14 +493,14 @@ export interface Authorization<
  *
  * @example
  * ```ts
- * type Definition = { post: ["create", { name: "edit"; type: Post }] };
+ * type Definition = { post: ["create", { name: "edit"; type: Post; required: true }] };
  *
- * export const authorization = defineAuthorization<Definition>()({
+ * export const authorization = defineAuthorization<Definition, User>()({
  *   roles: ["guest", "member", "admin"],
  *   guestRole: "guest",
  *   defaultRole: "member",
  *   assignable: ["post:moderate"],
- *   getRole: (user: User) => user.role,
+ *   getRole: (user) => user.role,
  *   rules: {
  *     guest: () => ({ post: { create: false, edit: false } }),
  *     member: ({ user, permissions }, { or, fieldEquals, hasPermission }) => ({
@@ -414,13 +517,12 @@ export interface Authorization<
  * ability.can("post.edit", post);
  * ```
  */
-export function defineAuthorization<TDefinition extends Definition>() {
-  return <
-    const TRole extends string,
-    const TPermission extends string,
-    TUser extends { role?: unknown } | object = { role?: unknown },
-    TCtx = undefined,
-  >(
+export function defineAuthorization<
+  TDefinition extends Definition,
+  TUser extends object = DefaultUser,
+  TCtx = undefined,
+>() {
+  return <const TRole extends string, const TPermission extends string>(
     config: AuthorizationConfig<TDefinition, TRole, TPermission, TUser, TCtx>,
   ): Authorization<TDefinition, TRole, TPermission, TUser, TCtx> => {
     const roleSet = new Set<string>(config.roles);
@@ -469,6 +571,7 @@ export function defineAuthorization<TDefinition extends Definition>() {
         role,
         permissions: permissions as ReadonlySet<TPermission>,
         rules: guardRules(rules, "", onAsync) as Rules<TDefinition>,
+        rawRules: rules,
       };
     };
 
@@ -517,6 +620,18 @@ export function defineAuthorization<TDefinition extends Definition>() {
         cannot,
         checkUnknown: ({ path, data }) => ({ type: explain({ path, data }).type }),
         explain,
+        canAsync: async (path, ...data) =>
+          (await explainAtPathAsync(built.rawRules, path, (data as unknown[])[0])).type ===
+          "allowed",
+        checkUnknownAsync: async ({ path, data }) => ({
+          type: (await explainAtPathAsync(built.rawRules, path, data)).type,
+        }),
+        explainAsync: async ({ path, data }) => ({
+          ...(await explainAtPathAsync(built.rawRules, path, data)),
+          path,
+          role: built.role,
+          permissions: [...built.permissions],
+        }),
         user,
         role: built.role,
         permissions: built.permissions,

@@ -13,7 +13,7 @@
  * ```ts
  * import { defineAuthorization } from "@xtandard/lib/policy/permix";
  *
- * const authorization = defineAuthorization<{ post: ["create", { name: "edit"; type: Post }] }>()({
+ * const authorization = defineAuthorization<{ post: ["create", { name: "edit"; type: Post; required: true }] }>()({
  *   roles: ["guest", "member", "admin"],
  *   guestRole: "guest",
  *   defaultRole: "member",
@@ -34,16 +34,21 @@
  */
 export {
   AsyncRuleError,
+  asyncRule,
   checkRulesAtPath,
+  checkRulesAtPathAsync,
+  isAsyncRule,
   defineAuthorization,
   hasAssignedPermission,
   hasPermission,
   toPermissionSet,
 } from "./policy/permix.ts";
 export type {
+  DefaultUser,
   Ability,
   AbilityFacts,
   Authorization,
+  AsyncRule,
   AuthorizationConfig,
   CheckExplanation,
   CheckerFn,
