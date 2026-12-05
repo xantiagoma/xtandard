@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.0
+
+[compare changes](https://github.com/xantiagoma/xtandard/compare/v0.7.1...v0.8.0)
+
+### 🚀 Enhancements
+
+- @xtandard/lib/policy, /policy/temporal and /policy/permix ([#40](https://github.com/xantiagoma/xtandard/pull/40))
+
+### 📖 Documentation
+
+- @xtandard/kit in the xtandard ecosystem ([#39](https://github.com/xantiagoma/xtandard/pull/39))
+
+### ❤️ Contributors
+
+- Santiago Montoya A. ([@xantiagoma](https://github.com/xantiagoma))
+
 ## v0.7.1
 
 [compare changes](https://github.com/xantiagoma/xtandard/compare/v0.7.0...v0.7.1)
