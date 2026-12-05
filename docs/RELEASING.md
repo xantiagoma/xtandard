@@ -96,10 +96,15 @@ npm pack --dry-run
 3. Create the release commit and tag with an explicit version:
 
 ```bash
-bunx changelogen --release -r 0.2.0 --push --no-open
+bunx changelogen --release -r 0.2.0 --push --no-open --no-github
 ```
 
 Replace `0.2.0` with the intended version.
+
+`--no-github` keeps changelogen from creating the GitHub release itself: without a token in
+`GITHUB_TOKEN`/`GH_TOKEN` (the `gh` CLI keeps it in the macOS keychain) it would open a "new
+release" page in the browser for someone to confirm. The Publish workflow creates the release
+instead, with this version's `CHANGELOG.md` section as the body.
 
 4. Watch GitHub Actions:
 
@@ -124,7 +129,7 @@ next patch, e.g. `0.1.3`.
 Use an explicit version instead:
 
 ```bash
-bunx changelogen --release -r 0.2.0 --push --no-open
+bunx changelogen --release -r 0.2.0 --push --no-open --no-github
 ```
 
 The package script `bun run release` uses automatic bump detection. Use it only
