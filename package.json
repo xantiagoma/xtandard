@@ -353,6 +353,36 @@
         "default": "./dist/entry-filters-elasticsearch.cjs"
       }
     },
+    "./policy": {
+      "import": {
+        "types": "./dist/entry-policy.d.mts",
+        "default": "./dist/entry-policy.mjs"
+      },
+      "require": {
+        "types": "./dist/entry-policy.d.cts",
+        "default": "./dist/entry-policy.cjs"
+      }
+    },
+    "./policy/temporal": {
+      "import": {
+        "types": "./dist/entry-policy-temporal.d.mts",
+        "default": "./dist/entry-policy-temporal.mjs"
+      },
+      "require": {
+        "types": "./dist/entry-policy-temporal.d.cts",
+        "default": "./dist/entry-policy-temporal.cjs"
+      }
+    },
+    "./policy/permix": {
+      "import": {
+        "types": "./dist/entry-policy-permix.d.mts",
+        "default": "./dist/entry-policy-permix.mjs"
+      },
+      "require": {
+        "types": "./dist/entry-policy-permix.d.cts",
+        "default": "./dist/entry-policy-permix.cjs"
+      }
+    },
     "./pagination": {
       "import": {
         "types": "./dist/entry-pagination.d.mts",
@@ -599,6 +629,7 @@
     "kysely": "^0.29.2",
     "msw": "^2.14.6",
     "ohash": "^2.0.11",
+    "permix": "4.4.0",
     "playwright": "^1.60.0",
     "postgres": "^4.1.1",
     "react": "^19.2.6",
@@ -634,6 +665,7 @@
     "ipaddr.js": "^2.4.0",
     "kysely": "^0.29.0",
     "ohash": "^2.0.11",
+    "permix": "^4.4.0",
     "react": "^18.0.0 || ^19.0.0",
     "semver": "^7.8.5",
     "sonner": "^2.0.0",
@@ -645,19 +677,19 @@
     "zod": "^4.0.0"
   },
   "peerDependenciesMeta": {
-    "ulid": {
-      "optional": true
-    },
-    "@tanstack/react-router": {
-      "optional": true
-    },
     "@effective/rison": {
       "optional": true
     },
     "@js-temporal/polyfill": {
       "optional": true
     },
-    "decimal.js": {
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "@tanstack/react-router": {
+      "optional": true
+    },
+    "arktype": {
       "optional": true
     },
     "big.js": {
@@ -666,52 +698,55 @@
     "bignumber.js": {
       "optional": true
     },
-    "fraction.js": {
+    "dataloader": {
       "optional": true
     },
-    "semver": {
-      "optional": true
-    },
-    "ipaddr.js": {
+    "decimal.js": {
       "optional": true
     },
     "dinero.js": {
       "optional": true
     },
-    "dataloader": {
-      "optional": true
-    },
     "drizzle-orm": {
       "optional": true
     },
-    "unstorage": {
+    "effect": {
       "optional": true
     },
-    "ohash": {
+    "fraction.js": {
       "optional": true
     },
-    "valibot": {
+    "ipaddr.js": {
       "optional": true
     },
     "kysely": {
       "optional": true
     },
-    "up-fetch": {
+    "ohash": {
       "optional": true
     },
-    "sonner": {
+    "permix": {
       "optional": true
     },
     "react": {
       "optional": true
     },
-    "@tanstack/react-query": {
+    "semver": {
       "optional": true
     },
-    "arktype": {
+    "sonner": {
       "optional": true
     },
-    "effect": {
+    "ulid": {
+      "optional": true
+    },
+    "unstorage": {
+      "optional": true
+    },
+    "up-fetch": {
+      "optional": true
+    },
+    "valibot": {
       "optional": true
     },
     "zod": {
