@@ -605,7 +605,7 @@
     "brand:check": "sh scripts/brand-assets.sh --check",
     "recs:check": "bun recs/check.ts",
     "recs:generate": "bun recs/generate.ts",
-    "release": "changelogen --release --push --no-open",
+    "release": "changelogen --release --push --no-open --no-github",
     "prepare": "husky"
   },
   "devDependencies": {

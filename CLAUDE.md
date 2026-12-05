@@ -49,7 +49,7 @@ archived, abandoned or relicensed packages. Criteria and steps: `docs/RECOMMENDI
 ## Release Process
 
 See `docs/RELEASING.md` before releasing. For planned pre-1.0 minor releases,
-use an explicit version (`bunx changelogen --release -r 0.2.0 --push --no-open`)
+use an explicit version (`bunx changelogen --release -r 0.2.0 --push --no-open --no-github`)
 instead of `--minor`; changelogen may otherwise bump `0.1.2` to `0.1.3`.
 
 ## Config

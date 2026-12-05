@@ -1,7 +1,7 @@
 name: Publish
 
-# Publishes to npm when a version tag is pushed (`bunx changelogen --release -r <version> --push`,
-# see docs/RELEASING.md).
+# Publishes to npm when a version tag is pushed (`bunx changelogen --release -r <version> --push
+# --no-github`, see docs/RELEASING.md), then creates the GitHub release from CHANGELOG.md.
 #
 # Auth is npm trusted publishing (OIDC): no NPM_TOKEN secret. The trust is configured on npmjs.com
 # for this repo and this workflow file
@@ -50,8 +50,20 @@ jobs:
       - name: Publish to npm
         run: npm publish --provenance --access public
 
-      - name: Create GitHub Release
-        run: gh release create "$TAG" --verify-tag --generate-notes || echo "Release already exists"
+      # The release body is this version's CHANGELOG.md section (written by changelogen), so nobody
+      # has to create or confirm the release in the browser. Re-runs update the notes in place.
+      - name: Create or update the GitHub Release
+        run: |
+          awk -v tag="## $TAG" '$0 == tag {on=1; next} on && /^## /{exit} on' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "No '## $TAG' section in CHANGELOG.md" >&2
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release-notes.md
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
