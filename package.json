@@ -383,6 +383,16 @@
         "default": "./dist/entry-policy-permix.cjs"
       }
     },
+    "./policy/rebac": {
+      "import": {
+        "types": "./dist/entry-policy-rebac.d.mts",
+        "default": "./dist/entry-policy-rebac.mjs"
+      },
+      "require": {
+        "types": "./dist/entry-policy-rebac.d.cts",
+        "default": "./dist/entry-policy-rebac.cjs"
+      }
+    },
     "./pagination": {
       "import": {
         "types": "./dist/entry-pagination.d.mts",

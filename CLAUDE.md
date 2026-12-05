@@ -95,6 +95,7 @@ Do NOT create separate config files for vitest, oxlint, or oxfmt.
 @xtandard/lib/policy       → authorization rule combinators (and/or/not/none/atLeast/atMost/exactly/xor/when/unless, fieldEquals, within in ms, hasRole); sync/async-adaptive, sequential (zero deps)
 @xtandard/lib/policy/temporal → within over DateLike + DurationLike (peer: @js-temporal/polyfill)
 @xtandard/lib/policy/permix → defineAuthorization<Def, User, Ctx>()(…) → Ability (can/cannot/canAsync/checkUnknown/explain); rules are sync, asyncRule() + canAsync is the escape hatch (peer: permix)
+@xtandard/lib/policy/rebac → ReBAC: defineRelations (direct/computed/from/union/intersection/exclusion) + createRelationChecker(schema, { read }) → check/explain over injected tuples (sync/async-adaptive, memoized per check), relationEdges for reverse walks (zero deps)
 @xtandard/lib/web          → browser/FormData + fetchWithProgress + keepSubDelims (peer: up-fetch)
 @xtandard/lib/tanstack     → nuqs-style URL query state for TanStack Router (peer: react, @tanstack/react-router)
 @xtandard/lib/tanstack/server   → framework-free parsers/serializer/loader/standard-schema (zero deps)

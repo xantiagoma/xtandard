@@ -267,6 +267,13 @@ export const sidebar: Item[] = [
         label: "Roles & permissions (permix)",
       },
       {
+        slug: "policy/rebac",
+        src: "docs/POLICY.md",
+        title: "Policy: relationships (ReBAC)",
+        sections: ["Relationships (ReBAC)"],
+        label: "Relationships (ReBAC)",
+      },
+      {
         slug: "policy/reference",
         src: "docs/POLICY.md",
         title: "Policy: reference",

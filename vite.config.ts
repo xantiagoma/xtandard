@@ -106,6 +106,7 @@ export default defineConfig({
       "src/entry-policy.ts",
       "src/entry-policy-temporal.ts",
       "src/entry-policy-permix.ts",
+      "src/entry-policy-rebac.ts",
       "src/entry-ulid.ts",
       "src/entry-temporal.ts",
       "src/entry-dataloader.ts",

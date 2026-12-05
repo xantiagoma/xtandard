@@ -1,7 +1,7 @@
 # Policy: authorization rules
 
 Authorization rules as small, composable predicates, and a typed role/permission layer on top of
-[permix](https://permix.letstri.dev). Three subpaths:
+[permix](https://permix.letstri.dev), and a relationship (ReBAC) checker. Four subpaths:
 
 - **`@xtandard/lib/policy`**: the combinators (`and`, `or`, `not`, `none`, `atLeast`, `atMost`,
   `exactly`, `xor`, `when`, `unless`) and attribute helpers (`fieldEquals`, `within`, `hasRole`).
@@ -10,6 +10,8 @@ Authorization rules as small, composable predicates, and a typed role/permission
   `@js-temporal/polyfill`).
 - **`@xtandard/lib/policy/permix`**: `defineAuthorization`, which turns roles, assignable
   permissions and per-role permix rules into a typed `Ability` per user (peer `permix`).
+- **`@xtandard/lib/policy/rebac`**: a Zanzibar/OpenFGA-style relation schema and a checker that
+  walks stored relationships, with the storage injected. Zero dependencies.
 
 ```bash
 npm install @xtandard/lib
@@ -83,12 +85,12 @@ ability.can("post.edit", post); // typed path and data
 
 The four common models are not competing choices; real apps mix them, and the pieces here compose:
 
-| Model                          | The question it answers                                                         | Here                                                                                                                                |
-| ------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **RBAC** (role-based)          | "What may an _editor_ do?"                                                      | `defineAuthorization`'s per-role rules, `hasRole`, and per-user grants (`assignable` + `permissions`) for exceptions                |
-| **ABAC** (attribute-based)     | "May this user act on a resource _with these attributes_?"                      | predicates over the resource, the user and the context: `fieldEquals`, `within`, any `(post) => …`, app context in `ctx`            |
-| **PBAC** (policy-based)        | "Does the request satisfy _this policy_?"                                       | policies written as code and composed with `and`/`or`/`not`/`when`/`unless`/`atLeast`/…                                             |
-| **ReBAC** (relationship-based) | "Is Ana an editor of this doc, directly or through a group or a parent folder?" | today: load the relationship and pass it as data (below). A relationship graph evaluator is planned as `@xtandard/lib/policy/rebac` |
+| Model                          | The question it answers                                                         | Here                                                                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **RBAC** (role-based)          | "What may an _editor_ do?"                                                      | `defineAuthorization`'s per-role rules, `hasRole`, and per-user grants (`assignable` + `permissions`) for exceptions                                  |
+| **ABAC** (attribute-based)     | "May this user act on a resource _with these attributes_?"                      | predicates over the resource, the user and the context: `fieldEquals`, `within`, any `(post) => …`, app context in `ctx`                              |
+| **PBAC** (policy-based)        | "Does the request satisfy _this policy_?"                                       | policies written as code and composed with `and`/`or`/`not`/`when`/`unless`/`atLeast`/…                                                               |
+| **ReBAC** (relationship-based) | "Is Ana an editor of this doc, directly or through a group or a parent folder?" | `@xtandard/lib/policy/rebac`: a relation schema + `check` over stored relationships; or, for shallow cases, load the relationship and pass it as data |
 
 **RBAC.** Each role gets its rules; a user's role picks them. Per-user grants cover the exceptions
 without inventing a role per person:
@@ -137,12 +139,11 @@ const ability = authorization.createAbility(user, { ctx: { memberships } });
 edit: (doc) => ctx.memberships.get(doc.workspaceId) === "owner",
 ```
 
-What this doesn't give you is relationship _inheritance_ (viewer of a folder → viewer of every doc
-in it, member of a group that was shared the doc) or "which docs can Ana see?". That needs a
-relationship graph: a typed relation schema and a `check` that walks stored relationships, which
-is what `@xtandard/lib/policy/rebac` will provide (storage injected), with
-[`@xtandard/permissions`](https://github.com/xantiagoma/xtandard-permissions) storing the
-relationships and listing what a user can access.
+For relationship _inheritance_ (viewer of a folder → viewer of every doc in it, member of a group
+that a doc was shared with), use the relation schema and checker of
+[`@xtandard/lib/policy/rebac`](#relationships-rebac). "Which docs can Ana see?" needs the stored
+relationships indexed both ways, which
+[`@xtandard/permissions`](https://github.com/xantiagoma/xtandard-permissions) provides.
 
 ## Combinators
 
@@ -323,12 +324,106 @@ await ability.canAsync("post.edit", post); // true / false
 Prefer loading first. An async rule can't run in a render or in `dehydrate`, and it hides a query
 per check (a list of 50 posts means 50 lookups).
 
+## Relationships (ReBAC)
+
+`@xtandard/lib/policy/rebac` answers "does this subject have this relation on this object?" by
+walking stored relationships, the model of Google Zanzibar, OpenFGA and SpiceDB, as a library:
+no server, and the storage is yours.
+
+**1. Describe the relations once.** Each object type lists its relations and how each is computed:
+
+```ts
+import {
+  defineRelations,
+  direct,
+  computed,
+  from,
+  union,
+  exclusion,
+} from "@xtandard/lib/policy/rebac";
+
+export const schema = defineRelations({
+  user: {},
+  group: { member: direct("user", "group#member") }, // users, or members of other groups
+  folder: {
+    owner: direct("user"),
+    parent: direct("folder"),
+    viewer: union(direct("user", "group#member"), computed("owner"), from("parent", "viewer")),
+  },
+  doc: {
+    parent: direct("folder"),
+    owner: direct("user"),
+    editor: union(direct("user", "group#member"), computed("owner")),
+    blocked: direct("user"),
+    viewer: union(direct("user", "user:*"), computed("editor"), from("parent", "viewer")),
+    reader: exclusion(computed("viewer"), computed("blocked")),
+  },
+});
+```
+
+| Builder                                                          | Meaning                                                                                                    |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `direct("user", "group#member", "user:*")`                       | stored tuples: a user, every member of a group (a _userset_), or every user (a wildcard, e.g. public docs) |
+| `computed("editor")`                                             | everyone with another relation on the same object                                                          |
+| `from("parent", "viewer")`                                       | everyone who is `viewer` of the objects stored in this object's `parent`                                   |
+| `union(...)` / `intersection(...)` / `exclusion(base, subtract)` | any / all / base but not subtract                                                                          |
+
+`defineRelations` validates every reference and throws `RelationSchemaError` on a typo.
+
+**2. Store relationships as tuples:** `{ object: "doc:1", relation: "parent", subject: "folder:7" }`,
+`{ object: "folder:7", relation: "viewer", subject: "group:eng#member" }`,
+`{ object: "group:eng", relation: "member", subject: "user:ana" }`. Validate writes with
+`isAllowedTuple(schema, tuple)`.
+
+**3. Check.** The checker reads tuples through a function you give it:
+
+```ts
+import { createRelationChecker, createMemoryTuples } from "@xtandard/lib/policy/rebac";
+
+const tuples = createMemoryTuples(loadedTuples); // or read from your database:
+const rebac = createRelationChecker(schema, { read: tuples.read });
+// createRelationChecker(schema, { read: (object, relation) => db.subjectsOf(object, relation) })
+
+rebac.check({ subject: "user:ana", relation: "viewer", object: "doc:1" }); // true
+rebac.explain({ subject: "user:ana", relation: "viewer", object: "doc:1" }).path;
+// ["doc:1#viewer", "folder:7#viewer (from doc:1#parent)", "group:eng#member", "user:ana"]
+```
+
+- **Sync/async-adaptive.** A synchronous reader (such as `createMemoryTuples`) makes every check
+  synchronous; an async reader (a database) makes them `MaybePromise`. Within one check each
+  `(object, relation)` is read once; pass `{ signal }` as the second argument to cancel reads.
+- **Ordered and short-circuiting.** Branches run one at a time and stop at the first match, so a
+  wildcard or a direct grant never triggers the expensive group/folder walk.
+- **Cycles and depth.** A relation chain that loops grants nothing; one longer than `maxDepth`
+  (default 25) throws `RelationDepthError`. Unknown types or relations throw `RelationSchemaError`
+  (the query is typed, so TypeScript catches most of them).
+
+**With permix rules.** Rules are synchronous, so load the tuples a request needs into
+`createMemoryTuples` and check inside the rules, or mark the rule `asyncRule` and use `canAsync`:
+
+```ts
+const rebac = createRelationChecker(schema, { read: createMemoryTuples(await loadTuples(user)).read });
+const ability = authorization.createAbility(user, { ctx: { rebac } });
+
+// in the rules:
+edit: (doc) => ctx.rebac.check({ subject: `user:${user!.id}`, relation: "editor", object: `doc:${doc.id}` }),
+```
+
+**Listing ("which docs can Ana see?").** That needs the tuples indexed by subject as well as by
+object, so it belongs to the storage. `relationEdges(schema)` / `incomingEdges(schema, type,
+relation)` describe the schema backwards (which relations grant which, through `direct`,
+`computed` and `from`), so a store can walk from the subject's tuples up to the wanted relation.
+Edges under an intersection or exclusion are `exact: false`: confirm those candidates with
+`check`. [`@xtandard/permissions`](https://github.com/xantiagoma/xtandard-permissions) implements
+the store, listing, HTTP API and admin UI on top of this.
+
 ## How it fits with other xtandard packages
 
 - **[`@xtandard/permissions`](https://github.com/xantiagoma/xtandard-permissions)** stores the
-  per-user grants (every database the xtandard products support), serves grant/revoke/check over
-  HTTP with an admin panel, and integrates with auth libraries such as better-auth. It evaluates
-  checks with `/policy/permix`.
+  per-user grants and the ReBAC relationships (every database the xtandard products support),
+  serves grant/revoke/check and relationship listing over HTTP with an admin panel, and integrates
+  with auth libraries such as better-auth. It evaluates checks with `/policy/permix` and
+  `/policy/rebac`.
 - **[`@xtandard/entitlements`](https://me.xantiagoma.com/xtandard-entitlements/)** answers what the
   customer's **plan** allows (features, limits, usage). Permissions answer what **this user** may do
   **to this resource**. Combine them in a rule by loading the entitlement first:
@@ -368,6 +463,20 @@ per check (a list of 50 posts means 50 lookups).
 | `hasPermission`, `hasAssignedPermission`    | `(permissions, permission) => boolean`                                                                                                                                                                                     |
 | `AsyncRuleError`                            | thrown when a synchronous check reaches a rule that returns a Promise                                                                                                                                                      |
 | Types                                       | `AuthorizationConfig`, `RuleContext`, `RuleHelpers`, `AbilityFacts`, `DefaultUser`, `AsyncRule`, `UnknownCheckResult`, `CheckExplanation`, `PermissionPath`, and permix's `Definition`, `Rules`, `RulesPaths`, `CheckerFn` |
+
+**`@xtandard/lib/policy/rebac`**
+
+| Export                                                             | Signature                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `defineRelations`                                                  | `(schema) => schema` (validated, frozen; throws `RelationSchemaError`)                                                                                                                                                                                  |
+| `direct`, `computed`, `from`, `union`, `intersection`, `exclusion` | relation builders                                                                                                                                                                                                                                       |
+| `createRelationChecker`                                            | `(schema, { read, maxDepth? }) => { check, explain, schema }`                                                                                                                                                                                           |
+| `check` / `explain`                                                | `({ subject, relation, object }, { signal }?) => boolean \| RelationExplanation` (`MaybePromise` with an async reader)                                                                                                                                  |
+| `createMemoryTuples`                                               | `(tuples?) => { read, add, delete, tuples }`                                                                                                                                                                                                            |
+| `isAllowedTuple`, `hasRelation`                                    | validate a tuple / a `type#relation` against the schema                                                                                                                                                                                                 |
+| `relationEdges`, `incomingEdges`                                   | the schema's edges, for walking it backwards                                                                                                                                                                                                            |
+| `RelationSchemaError`, `RelationDepthError`                        | errors                                                                                                                                                                                                                                                  |
+| Types                                                              | `RelationSchema`, `RelationExpr` (+ each node type), `RelationTuple`, `ObjectRef`, `SubjectRef`, `RelationQuery`, `RelationExplanation`, `TupleReader`, `TupleReadContext`, `RelationEdge`, `MemoryTuples`, `RelationChecker`, `RelationCheckerOptions` |
 
 ## Gotchas & FAQ
 
