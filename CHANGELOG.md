@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.9.0
+
+[compare changes](https://github.com/xantiagoma/xtandard/compare/v0.8.0...v0.9.0)
+
+### 🚀 Enhancements
+
+- **policy:** /policy/rebac — relation schema + adaptive ReBAC checker with injected storage ([#42](https://github.com/xantiagoma/xtandard/pull/42))
+
+### 📖 Documentation
+
+- **policy:** Access-control models (RBAC, ABAC, PBAC, ReBAC) ([#41](https://github.com/xantiagoma/xtandard/pull/41))
+
+### ❤️ Contributors
+
+- Santiago Montoya A. ([@xantiagoma](https://github.com/xantiagoma))
+
 ## v0.8.0
 
 [compare changes](https://github.com/xantiagoma/xtandard/compare/v0.7.1...v0.8.0)
