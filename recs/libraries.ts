@@ -805,6 +805,26 @@ TypeID.fromString(id.toString(), "user").toUUID(); // "01a1fc02-91d6-7ffd-…"`,
     caveat: "Pre-1.0 (0.1.x).",
   },
   {
+    name: "drizzle-cube",
+    npm: "drizzle-cube",
+    repo: "cliftonc/drizzle-cube",
+    docs: "https://www.drizzle-cube.dev",
+    category: "database",
+    provides:
+      "A semantic layer on your Drizzle schema: cubes with measures, dimensions and joins, queried through Cube.js-compatible HTTP APIs, React dashboards, framework adapters and an MCP endpoint, with funnel, flow and retention analysis.",
+    why: "Analytics and dashboards inside your own app and database, with no separate BI infrastructure. Tenant scoping goes through an application-provided security context.",
+    license: "MIT",
+    pairsWith: [
+      {
+        module: "@xtandard/lib/filters/drizzle",
+        how: "Use drizzle-cube for aggregated reports and dashboards, and `/filters/drizzle` for filtered row lists over the same tables.",
+      },
+    ],
+    insteadOf: "A separate BI server (Cube, Metabase) for in-app analytics.",
+    caveat:
+      "Pre-1.0 (0.17.x) and mostly a single maintainer. Cubes are defined by hand; it does not infer them from the schema.",
+  },
+  {
     name: "PGlite",
     npm: "@electric-sql/pglite",
     repo: "electric-sql/pglite",
