@@ -103,7 +103,7 @@ Do NOT create separate config files for vitest, oxlint, or oxfmt.
 @xtandard/lib/tanstack/temporal → URL parsers for the six Temporal kinds (peer: @js-temporal/polyfill, valibot)
 @xtandard/lib/tanstack/rison    → risonCodec for parseAsCodec (peer: @effective/rison, valibot)
 @xtandard/lib/react        → StreamRenderer, useStream (peer: react, @tanstack/react-query)
-@xtandard/lib/react/when   → When/Switch/Match: conditional rendering, typed render functions (null/undefined/false removed, type-guard `is`), Promise values suspend via React 19 use() with pending/catch (sync/async-adaptive; peer: react)
+@xtandard/lib/react/when   → When/Unless/Switch/Match: conditional rendering, typed render functions (null/undefined/false removed, type-guard `is`), Promise values suspend via React 19 use() with pending/catch (sync/async-adaptive; peer: react)
 @xtandard/lib/sonner       → toastStream (peer: sonner, react)
 @xtandard/lib/ulid         → ULID generation + helpers (peer: ulid)
 @xtandard/lib/temporal     → datetime + duration + Temporal interval types (peer: @js-temporal/polyfill)

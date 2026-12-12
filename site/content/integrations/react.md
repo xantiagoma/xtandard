@@ -3,7 +3,7 @@ title: "React"
 description: "React helpers: useStream and StreamRenderer for rendering generators and async iterables, Providers for flat provider trees, plus focus and dynamic-ref hooks."
 ---
 
-`@xtandard/lib/react` has two kinds of helpers. `useStream` and `StreamRenderer` render a **stream** (a generator, async iterable, array or `AsyncChannel`) as it produces values, on top of TanStack Query. `When`, `Switch` and `Match` render conditionally with typed render functions. `Providers`, `usePreventAutoFocus` and `useDynamicRefs` are small, dependency-free hooks and components for everyday React code.
+`@xtandard/lib/react` has two kinds of helpers. `useStream` and `StreamRenderer` render a **stream** (a generator, async iterable, array or `AsyncChannel`) as it produces values, on top of TanStack Query. `When`, `Unless`, `Switch` and `Match` render conditionally with typed render functions. `Providers`, `usePreventAutoFocus` and `useDynamicRefs` are small, dependency-free hooks and components for everyday React code.
 
 ```sh
 npm install @xtandard/lib react @tanstack/react-query
@@ -225,9 +225,9 @@ function Sections({ ids }: { ids: string[] }) {
 
 `getRef(key)` returns the same ref object for the same key across renders. Calling it without a key (or with `""`) returns `undefined`. The `prefix` option namespaces the map: changing `prefix` throws away all refs and starts a new map. Refs for keys that disappear are not removed; that is fine for lists of bounded size.
 
-## `When`, `Switch` and `Match`
+## `When`, `Unless`, `Switch` and `Match`
 
-Conditional rendering without ternaries or `&&`. Import from `@xtandard/lib/react/when` (only peer: `react`; also re-exported by `@xtandard/lib/react`).
+Conditional rendering without ternaries or `&&`: `When`, its inverse `Unless`, and `Switch`/`Match` for many branches. Import from `@xtandard/lib/react/when` (only peer: `react`; also re-exported by `@xtandard/lib/react`).
 
 ```tsx
 import { When, Switch, Match } from "@xtandard/lib/react/when";
@@ -254,13 +254,25 @@ import { When, Switch, Match } from "@xtandard/lib/react/when";
 </When>
 
 <When value={count} is={(n) => n > 10}>{(n) => <Badge>{n}</Badge>}</When>
-
-<When value={user} not>
-  <Login />
-</When>
 ```
 
-`fallback` takes a node or a function of the original value. With `not` the roles swap: `children` renders when the condition fails and `fallback` gets the present value.
+`fallback` takes a node or a function of the original value.
+
+**The inverse: `Unless`.** `Unless` renders its children when the value is missing (`null`, `undefined` or `false`) or fails `is`: the "show the login when there is no user" case. It is the mirror of `When`, slots included: `children` gets the value as it is (here `null`), and `fallback` renders when the condition holds and gets the present value, narrowed by a type-guard `is`.
+
+```tsx
+<Unless value={user}>
+  <Login />
+</Unless>
+
+<Unless value={user} fallback={(u) => <p>Hi {u.name}</p>}>
+  <Login />
+</Unless>
+
+<Unless value={user} is={(u): u is Admin => u.role === "admin"} fallback={(admin) => <AdminPanel perms={admin.perms} />}>
+  <p>Admins only.</p>
+</Unless>
+```
 
 **Many branches.** `Switch` renders the first `Match` that matches, or its `fallback`. Each `Match` narrows its own value. Only direct `Match` children count; `false`/`null` children (a conditional branch) are skipped.
 
@@ -291,6 +303,7 @@ The color follows the input, as in the rest of the library ([the pattern](@BASE@
 </When>
 ```
 
+- **`Unless`** takes the same `pending` and `catch`.
 - **`pending`** wraps the component in its own `<Suspense>`. Without it, the nearest Suspense boundary shows.
 - **`catch`** receives the promise's rejection reason. It only catches that rejection: an error thrown while rendering `children` still reaches your error boundary, so a bug never hides behind `catch`. Without `catch`, the rejection reaches the error boundary too.
 - **`Switch`** checks branches in order and awaits a branch's promise only when it gets there (short-circuit). `pending` and `catch` work on `Switch` as on `When`.

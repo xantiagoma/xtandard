@@ -1,5 +1,5 @@
 /**
- * Declarative conditional rendering for React: `When`, `Switch` and `Match`. Render functions receive
+ * Declarative conditional rendering for React: `When`, `Unless`, `Switch` and `Match`. Render functions receive
  * the value with `null`/`undefined`/`false` removed (or narrowed by a type guard), and a Promise value
  * suspends until it settles (sync/async-adaptive). Only peer: `react` (18 or 19; Promise values need 19).
  *
@@ -8,14 +8,15 @@
  * @module react/when
  */
 
-export { When, Switch, Match } from "./when.tsx";
+export { When, Unless, Switch, Match } from "./when.tsx";
 export type {
   Present,
   Resolved,
   Slot,
   WhenProps,
   WhenGuardProps,
-  WhenNotProps,
+  UnlessProps,
+  UnlessGuardProps,
   MatchProps,
   MatchGuardProps,
   SwitchProps,

@@ -32,7 +32,6 @@ interface WhenBase<T> {
 export interface WhenGuardProps<T, U extends Resolved<T>> extends WhenBase<T> {
   /** Extra condition on the present value. A type guard narrows what `children` receives. */
   is: (value: Resolved<T>) => value is U;
-  not?: false;
   children?: Slot<U>;
   /** Rendered when the condition fails, with the (resolved) value. */
   fallback?: Slot<Awaited<T>>;
@@ -42,19 +41,27 @@ export interface WhenGuardProps<T, U extends Resolved<T>> extends WhenBase<T> {
 export interface WhenProps<T> extends WhenBase<T> {
   /** Extra condition on the present value. */
   is?: (value: Resolved<T>) => boolean;
-  not?: false;
   children?: Slot<Resolved<T>>;
   /** Rendered when the condition fails, with the (resolved) value. */
   fallback?: Slot<Awaited<T>>;
 }
 
-/** {@link When} props with `not`: `children` renders when the condition fails, `fallback` when it holds. */
-export interface WhenNotProps<T> extends WhenBase<T> {
+/**
+ * {@link Unless} props: the mirror of {@link When}. `children` renders when `value` is missing or
+ * fails `is`, and receives the (resolved) value as it is; `fallback` renders when the condition
+ * holds and receives the present value.
+ */
+export interface UnlessProps<T> extends WhenBase<T> {
   is?: (value: Resolved<T>) => boolean;
-  /** Invert the condition: render `children` when `value` is missing (or fails `is`). */
-  not: true;
   children?: Slot<Awaited<T>>;
   fallback?: Slot<Resolved<T>>;
+}
+
+/** {@link Unless} props with a type-guard `is`: `fallback` receives the narrowed type. */
+export interface UnlessGuardProps<T, U extends Resolved<T>> extends WhenBase<T> {
+  is: (value: Resolved<T>) => value is U;
+  children?: Slot<Awaited<T>>;
+  fallback?: Slot<U>;
 }
 
 /** {@link Match} props with a type-guard `is`. */
@@ -177,13 +184,31 @@ function suspense(pending: ReactNode | undefined, node: ReactNode): ReactNode {
  * <When value={user} is={(u): u is Admin => u.role === "admin"}>{(a) => a.perms}</When>
  * <When value={userPromise} pending={<Spinner />} catch={(e) => <Oops error={e} />}>{(u) => u.name}</When>
  * ```
+ *
+ * For the inverse ("render this when there is no user") use {@link Unless}.
  */
 export function When<T, U extends Resolved<T>>(props: WhenGuardProps<T, U>): ReactNode;
-export function When<T>(props: WhenNotProps<T>): ReactNode;
 export function When<T>(props: WhenProps<T>): ReactNode;
 export function When(props: AnyProps): ReactNode {
   if (!isThenable(props.value)) return decide(props, props.value);
   return suspense(props.pending, <WhenAsync {...props} />);
+}
+
+/**
+ * The mirror of {@link When}: render `children` when `value` is missing (`null`, `undefined` or
+ * `false`) or fails `is`. `fallback` renders when the condition holds and receives the present
+ * value (narrowed by a type-guard `is`). Same Promise support as `When` (`pending`, `catch`).
+ *
+ * @example
+ * ```tsx
+ * <Unless value={user}><Login /></Unless>
+ * <Unless value={user} fallback={(u) => <p>Hi {u.name}</p>}><Login /></Unless>
+ * ```
+ */
+export function Unless<T, U extends Resolved<T>>(props: UnlessGuardProps<T, U>): ReactNode;
+export function Unless<T>(props: UnlessProps<T>): ReactNode;
+export function Unless(props: AnyProps): ReactNode {
+  return When({ ...props, not: true } as unknown as WhenProps<unknown>);
 }
 
 /**

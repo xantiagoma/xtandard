@@ -1,7 +1,7 @@
 import { describe, test, expect, vi } from "vitest";
 import { Component, Suspense, type ReactNode } from "react";
 import { render } from "vitest-browser-react";
-import { When, Switch, Match } from "../src/when.tsx";
+import { When, Unless, Switch, Match } from "../src/when.tsx";
 
 type User = { name: string; role: "admin" | "member" };
 
@@ -89,20 +89,41 @@ describe("When (sync)", () => {
     await expect.element(screen.getByText("big:12")).toBeInTheDocument();
   });
 
-  test("not inverts the condition", async () => {
+  test("Unless renders children when the value is missing, fallback with the present value", async () => {
+    const admin: User = { name: "Ana", role: "admin" };
+    const member: User = { name: "Leo", role: "member" };
+    const isAdmin = (u: User): u is User & { role: "admin" } => u.role === "admin";
     const screen = await render(
       <div>
-        <When value={null} not>
+        <Unless value={null}>
           <span>logged out</span>
-        </When>
-        <When value="ana" not fallback={(name) => <span>hi {name}</span>}>
+        </Unless>
+        <Unless value="ana" fallback={(name) => <span>hi {name}</span>}>
           <span>logged out 2</span>
-        </When>
+        </Unless>
+        <Unless value={member} is={isAdmin}>
+          {(u) => <span>not admin:{u.name}</span>}
+        </Unless>
+        <Unless value={admin} is={isAdmin} fallback={(a) => <span>admin:{a.name}</span>}>
+          <span>never</span>
+        </Unless>
       </div>,
     );
     await expect.element(screen.getByText("logged out")).toBeInTheDocument();
     await expect.element(screen.getByText("hi ana")).toBeInTheDocument();
+    await expect.element(screen.getByText("not admin:Leo")).toBeInTheDocument();
+    await expect.element(screen.getByText("admin:Ana")).toBeInTheDocument();
     expect(screen.container.textContent).not.toContain("logged out 2");
+    expect(screen.container.textContent).not.toContain("never");
+  });
+
+  test("Unless with a Promise value", async () => {
+    const screen = await render(
+      <Unless value={Promise.resolve(null)} pending={<span>loading…</span>}>
+        <span>nobody yet</span>
+      </Unless>,
+    );
+    await expect.element(screen.getByText("nobody yet")).toBeInTheDocument();
   });
 
   test("is is not called for a missing value", async () => {

@@ -4,7 +4,14 @@
  */
 import type { Equal, Expect } from "type-testing";
 
-import { When, Switch, Match, type Present, type Resolved } from "../src/entry-react-when.ts";
+import {
+  When,
+  Unless,
+  Switch,
+  Match,
+  type Present,
+  type Resolved,
+} from "../src/entry-react-when.ts";
 
 type User = { name: string; role: "admin" | "member" };
 type Admin = User & { role: "admin" };
@@ -44,10 +51,21 @@ export const cases = (
     <When value={maybeUser} is={(u) => exact<User>()(u) === null}>
       {(u) => exact<User>()(u)}
     </When>
-    {/* not: fallback gets the present value, children the raw one */}
-    <When value={maybeUser} not fallback={(u) => exact<User>()(u)}>
+    {/* Unless: children get the raw value, fallback the present one */}
+    <Unless value={maybeUser} fallback={(u) => exact<User>()(u)}>
       {(v) => exact<User | null | undefined>()(v)}
-    </When>
+    </Unless>
+    {/* Unless with a guard: fallback gets the narrowed type */}
+    <Unless
+      value={maybeUser}
+      is={(u): u is Admin => u.role === "admin"}
+      fallback={(a) => exact<Admin>()(a)}
+    >
+      {(v) => exact<User | null | undefined>()(v)}
+    </Unless>
+    <Unless value={userPromise} pending="…" fallback={(u) => exact<User>()(u)}>
+      {(v) => exact<User | null>()(v)}
+    </Unless>
     {/* Promise value: the child gets the resolved, present value */}
     <When value={userPromise} pending="…" catch={(e) => exact<unknown>()(e)}>
       {(u) => exact<User>()(u)}
@@ -64,6 +82,10 @@ export const cases = (
     <When value={maybeUser} is={(u): u is Admin => u.role === "admin"}>
       {/* @ts-expect-error the child of a guarded When is Admin, not a string */}
       {(a) => exact<string>()(a)}
+    </When>
+    {/* @ts-expect-error `not` was replaced by <Unless> */}
+    <When value={maybeUser} not>
+      x
     </When>
   </>
 );

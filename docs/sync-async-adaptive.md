@@ -7,7 +7,7 @@ types**.
 
 Used by: [`createCursorCodec`](../src/cursor-codec.ts),
 [`createPaginator`](../src/pagination.ts), [`tryCatch`](../src/try-catch.ts),
-[`collect`](../src/collect.ts), [`enumerate`](../src/enumerate.ts), the [`policy`](../src/policy/combinators.ts) combinators, the React [`When`/`Switch`/`Match`](../src/when.tsx) components (a Promise `value` suspends via React 19 `use()`; the `is` predicate stays sync because a promise created during render would suspend forever),
+[`collect`](../src/collect.ts), [`enumerate`](../src/enumerate.ts), the [`policy`](../src/policy/combinators.ts) combinators, the React [`When`/`Unless`/`Switch`/`Match`](../src/when.tsx) components (a Promise `value` suspends via React 19 `use()`; the `is` predicate stays sync because a promise created during render would suspend forever),
 [`resolveFieldOptions`](../src/filters/resource-options.ts) — a resource field's
 options may be a static list or a sync/async getter (`FieldOptions`).
 
