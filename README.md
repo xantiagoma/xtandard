@@ -103,7 +103,7 @@ Release process notes live in [docs/RELEASING.md](./docs/RELEASING.md).
 | `@xtandard/lib/effect/v4`              | Branded `TimeZone` schema (effect 4)                     | `effect` 4                          |
 | `@xtandard/lib/sonner`                 | Toast streaming for iterables                            | `sonner`, `react`                   |
 | `@xtandard/lib/react`                  | React hooks + components                                 | `react`, `@tanstack/react-query`    |
-| `@xtandard/lib/react/when`             | `When` / `Unless` / `Switch` / `Match`                   | `react`                             |
+| `@xtandard/lib/react/flow`             | `When` / `Unless` / `Switch` / `Match`                   | `react`                             |
 
 Sub-entry dependencies are **optional peer deps** — only install what you use.
 
@@ -427,7 +427,7 @@ const { items, returnValue } = await unwrap();
 | `usePreventAutoFocus`                                                    | Prevent auto-focus in modals                                              | [src](./src/use-prevent-auto-focus.ts) | [tests](./test/use-prevent-auto-focus.test.tsx) |
 | `useDynamicRefs`                                                         | Dynamic ref registry by key                                               | [src](./src/use-dynamic-refs.ts)       | [tests](./test/use-dynamic-refs.test.tsx)       |
 | `useStream` / `StreamRenderer`                                           | Stream consumption hook + component                                       | [src](./src/stream-renderer.tsx)       | [tests](./test/stream-renderer.test.tsx)        |
-| `When` / `Unless` / `Switch` / `Match` (also `@xtandard/lib/react/when`) | Conditional rendering with typed render functions; Promise values suspend | [src](./src/when.tsx)                  | [tests](./test/when.test.tsx)                   |
+| `When` / `Unless` / `Switch` / `Match` (also `@xtandard/lib/react/flow`) | Conditional rendering with typed render functions; Promise values suspend | [src](./src/flow.tsx)                  | [tests](./test/flow.test.tsx)                   |
 
 `When` replaces ternaries and `&&`: the render function gets the value without `null`, `undefined`
 and `false` (`0` and `""` still render), a type-guard `is` narrows it, and a Promise value suspends
@@ -436,7 +436,7 @@ Only peer: `react` (Promise values need React 19). Guide:
 [React integration](https://me.xantiagoma.com/xtandard/integrations/react/#when-unless-switch-and-match).
 
 ```tsx
-import { When, Unless, Switch, Match } from "@xtandard/lib/react/when";
+import { When, Unless, Switch, Match } from "@xtandard/lib/react/flow";
 
 <When value={user} fallback={<Login />}>
   {(u) => <p>Hi {u.name}</p>}

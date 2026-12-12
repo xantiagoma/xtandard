@@ -1,5 +1,5 @@
 /**
- * Compile-time inference assertions for `When` / `Switch` / `Match` (`@xtandard/lib/react/when`).
+ * Compile-time inference assertions for `When` / `Switch` / `Match` (`@xtandard/lib/react/flow`).
  * Statically type-checked by `tsc --noEmit`, not run.
  */
 import type { Equal, Expect } from "type-testing";
@@ -11,7 +11,7 @@ import {
   Match,
   type Present,
   type Resolved,
-} from "../src/entry-react-when.ts";
+} from "../src/entry-react-flow.ts";
 
 type User = { name: string; role: "admin" | "member" };
 type Admin = User & { role: "admin" };

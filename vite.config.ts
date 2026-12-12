@@ -118,7 +118,7 @@ export default defineConfig({
       "src/entry-effect-v4.ts",
       "src/entry-sonner.ts",
       "src/entry-react.ts",
-      "src/entry-react-when.ts",
+      "src/entry-react-flow.ts",
     ],
     dts: true,
     // The effect 4 sources (`*-v4.ts`) import the `effect-v4` dev alias (npm:effect@^4) because the

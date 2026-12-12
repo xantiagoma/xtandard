@@ -227,10 +227,10 @@ function Sections({ ids }: { ids: string[] }) {
 
 ## `When`, `Unless`, `Switch` and `Match`
 
-Conditional rendering without ternaries or `&&`: `When`, its inverse `Unless`, and `Switch`/`Match` for many branches. Import from `@xtandard/lib/react/when` (only peer: `react`; also re-exported by `@xtandard/lib/react`).
+Conditional rendering without ternaries or `&&`: `When`, its inverse `Unless`, and `Switch`/`Match` for many branches. Import from `@xtandard/lib/react/flow` (only peer: `react`; also re-exported by `@xtandard/lib/react`).
 
 ```tsx
-import { When, Switch, Match } from "@xtandard/lib/react/when";
+import { When, Switch, Match } from "@xtandard/lib/react/flow";
 
 <When value={user} fallback={<Login />}>
   {(u) => <p>Hi {u.name}</p>} {/* u: User, never null */}

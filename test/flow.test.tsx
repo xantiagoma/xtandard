@@ -1,7 +1,7 @@
 import { describe, test, expect, vi } from "vitest";
 import { Component, Suspense, type ReactNode } from "react";
 import { render } from "vitest-browser-react";
-import { When, Unless, Switch, Match } from "../src/when.tsx";
+import { When, Unless, Switch, Match } from "../src/flow.tsx";
 
 type User = { name: string; role: "admin" | "member" };
 
