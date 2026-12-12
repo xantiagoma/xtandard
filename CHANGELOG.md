@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.10.0
+
+[compare changes](https://github.com/xantiagoma/xtandard/compare/v0.9.0...v0.10.0)
+
+### 🚀 Enhancements
+
+- **react:** When, Unless, Switch and Match in @xtandard/lib/react/flow (sync/async-adaptive) ([#48](https://github.com/xantiagoma/xtandard/pull/48))
+
+### 📖 Documentation
+
+- @xtandard/permissions in the xtandard ecosystem ([#44](https://github.com/xantiagoma/xtandard/pull/44))
+- **recs:** Recommend drizzle-cube for in-app analytics on Drizzle ([#45](https://github.com/xantiagoma/xtandard/pull/45))
+- @xtandard/events in the xtandard ecosystem ([#46](https://github.com/xantiagoma/xtandard/pull/46))
+- **site:** @xtandard/events on the landing ecosystem cards ([#47](https://github.com/xantiagoma/xtandard/pull/47))
+
+### 🤖 CI
+
+- **release:** GitHub release notes from CHANGELOG.md; changelogen --no-github ([#43](https://github.com/xantiagoma/xtandard/pull/43))
+
+### ❤️ Contributors
+
+- Santiago Montoya A. ([@xantiagoma](https://github.com/xantiagoma))
+
 ## v0.9.0
 
 [compare changes](https://github.com/xantiagoma/xtandard/compare/v0.8.0...v0.9.0)
