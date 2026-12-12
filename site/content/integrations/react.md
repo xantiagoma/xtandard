@@ -3,7 +3,7 @@ title: "React"
 description: "React helpers: useStream and StreamRenderer for rendering generators and async iterables, Providers for flat provider trees, plus focus and dynamic-ref hooks."
 ---
 
-`@xtandard/lib/react` has two kinds of helpers. `useStream` and `StreamRenderer` render a **stream** (a generator, async iterable, array or `AsyncChannel`) as it produces values, on top of TanStack Query. `Providers`, `usePreventAutoFocus` and `useDynamicRefs` are small, dependency-free hooks and components for everyday React code.
+`@xtandard/lib/react` has two kinds of helpers. `useStream` and `StreamRenderer` render a **stream** (a generator, async iterable, array or `AsyncChannel`) as it produces values, on top of TanStack Query. `When`, `Unless`, `Switch` and `Match` render conditionally with typed render functions. `Providers`, `usePreventAutoFocus` and `useDynamicRefs` are small, dependency-free hooks and components for everyday React code.
 
 ```sh
 npm install @xtandard/lib react @tanstack/react-query
@@ -224,6 +224,128 @@ function Sections({ ids }: { ids: string[] }) {
 ```
 
 `getRef(key)` returns the same ref object for the same key across renders. Calling it without a key (or with `""`) returns `undefined`. The `prefix` option namespaces the map: changing `prefix` throws away all refs and starts a new map. Refs for keys that disappear are not removed; that is fine for lists of bounded size.
+
+## `When`, `Unless`, `Switch` and `Match`
+
+Conditional rendering without ternaries or `&&`: `When`, its inverse `Unless`, and `Switch`/`Match` for many branches. Import from `@xtandard/lib/react/flow` (only peer: `react`; also re-exported by `@xtandard/lib/react`).
+
+```tsx
+import { When, Switch, Match } from "@xtandard/lib/react/flow";
+
+<When value={user} fallback={<Login />}>
+  {(u) => <p>Hi {u.name}</p>} {/* u: User, never null */}
+</When>;
+```
+
+**What counts as present.** `When` renders its children when `value` is not `null`, `undefined` or `false`. That is not JavaScript truthiness: `0` and `""` are present and render. That avoids the classic `{count && <Badge />}` that paints a stray `0`, and keeps "0 items" a state you can show. Pass `is={Boolean}` when you do want truthiness.
+
+| `value`                      | `{value && …}` | `When`              |
+| ---------------------------- | -------------- | ------------------- |
+| `null`, `undefined`, `false` | nothing        | `fallback`          |
+| `0`                          | paints `0`     | children, with `0`  |
+| `""`                         | nothing        | children, with `""` |
+| anything else                | children       | children            |
+
+**Typed render functions.** A function child receives the value with `null`, `undefined` and `false` removed: a `User | null` becomes `User`, a `boolean` becomes `true`. A type-guard `is` narrows further; a plain predicate filters without narrowing. `is` only runs on a present value, so its parameter is typed without `null` and `u.role` is safe: for a `null` value the check stops before calling `is` and the `fallback` renders.
+
+```tsx
+<When value={user} is={(u): u is Admin => u.role === "admin"}>
+  {(admin) => <AdminPanel perms={admin.perms} />}
+</When>
+
+<When value={count} is={(n) => n > 10}>{(n) => <Badge>{n}</Badge>}</When>
+```
+
+`fallback` takes a node or a function of the original value.
+
+**The inverse: `Unless`.** `Unless` renders its children when the value is missing (`null`, `undefined` or `false`) or fails `is`: the "show the login when there is no user" case. It is the mirror of `When`, slots included: `children` gets the value as it is (here `null`), and `fallback` renders when the condition holds and gets the present value, narrowed by a type-guard `is`.
+
+```tsx
+<Unless value={user}>
+  <Login />
+</Unless>
+
+<Unless value={user} fallback={(u) => <p>Hi {u.name}</p>}>
+  <Login />
+</Unless>
+
+<Unless value={user} is={(u): u is Admin => u.role === "admin"} fallback={(admin) => <AdminPanel perms={admin.perms} />}>
+  <p>Admins only.</p>
+</Unless>
+```
+
+**Many branches.** `Switch` renders the first `Match` that matches, or its `fallback`. Each `Match` narrows its own value. Only direct `Match` children count; `false`/`null` children (a conditional branch) are skipped.
+
+```tsx
+<Switch fallback={<Empty />}>
+  <Match value={error}>{(e) => <ErrorBox error={e} />}</Match>
+  <Match value={isLoading}>
+    <Spinner />
+  </Match>
+  <Match value={data} is={(d) => d.items.length > 0}>
+    {(d) => <List items={d.items} />}
+  </Match>
+</Switch>
+```
+
+### Promise values (sync/async-adaptive)
+
+The color follows the input, as in the rest of the library ([the pattern](@BASE@/guides/sync-async-adaptive/)): a plain value renders synchronously, with no hooks, on React 18 or 19. A Promise (any thenable) suspends until it settles, through React 19's `use()`, and the child gets the resolved, present value.
+
+```tsx
+<When
+  value={userPromise}
+  pending={<Skeleton />}
+  catch={(e) => <Retry error={e} />}
+  fallback={<Login />}
+>
+  {(u) => u.name} {/* u: User */}
+</When>
+```
+
+- **`Unless`** takes the same `pending` and `catch`.
+- **`pending`** wraps the component in its own `<Suspense>`. Without it, the nearest Suspense boundary shows.
+- **`catch`** receives the promise's rejection reason. It only catches that rejection: an error thrown while rendering `children` still reaches your error boundary, so a bug never hides behind `catch`. Without `catch`, the rejection reaches the error boundary too.
+- **`Switch`** checks branches in order and awaits a branch's promise only when it gets there (short-circuit). `pending` and `catch` work on `Switch` as on `When`.
+
+Two rules, both from how React renders:
+
+- **The promise must be stable across renders.** Take it from a loader, a query, `cache()` or `useMemo`; a promise created during render is new on every render and suspends forever.
+- **`is` stays synchronous.** An async predicate would create a new promise on each render, so the library does not offer one; await the data first, then decide.
+
+A Promise value on React 18 throws an error that says React 19 is needed. Plain values work on both.
+
+### With data libraries
+
+`When` doesn't fetch; it renders whatever you hand it, so no adapter is needed.
+
+```tsx
+// TanStack Query: the data, with Switch for the loading/error states
+const q = useQuery({ queryKey: ["user", id], queryFn: getUser });
+<Switch fallback={<Spinner />}>
+  <Match value={q.error}>{(e) => <ErrorBox error={e} />}</Match>
+  <Match value={q.data}>{(u) => <Profile user={u} />}</Match>
+</Switch>;
+
+// TanStack Query with Suspense: query.promise is stable (needs experimental_prefetchInRender: true)
+<When value={q.promise} pending={<Spinner />} catch={(e) => <ErrorBox error={e} />}>
+  {(u) => <Profile user={u} />}
+</When>;
+
+// SWR, React Router loaders, server components: pass `data`, or a stable promise
+<When value={data}>{(u) => <Profile user={u} />}</When>;
+```
+
+### Gotchas
+
+- **Write the type predicate explicitly.** `is={(u): u is Admin => u.role === "admin"}` narrows the child to `Admin`. `is={(u) => u.role === "admin"}` filters the same way at runtime, but the child keeps `User`. TypeScript 5.5+ sometimes infers the predicate on its own (when `User` is a discriminated union such as `Member | Admin`), not when the field holds the union (`role: "admin" | "member"`); being explicit always works. A reusable guard passes as is: `is={isAdmin}`.
+- **TypeScript trusts the guard.** `(u): u is Admin => true` compiles and types the child as `Admin`. That is how type guards work everywhere (`array.filter` too), so keep the predicate honest.
+- **A function is a value, not a getter.** `value={onDelete}` or `value={CustomIcon}` is present and the child receives the function itself (`(fn) => <button onClick={fn} />`); `When` never calls it. Compute first (`useMemo`) if you want a derived value, and pass the promise itself (not an async function) for the async mode.
+- **Factories and streams are not consumed.** `value={() => fetchUser(id)}` is a function, so it is passed through: calling it on every render would create a new promise each time and suspend forever, and caching it needs a key and invalidation, which is a data loader's job (TanStack Query, a router loader, `cache()`). A generator or async iterable is a value over time: consume it with [`useStream`](#usestream) and hand the result to `When` (`<When value={latest}>`).
+- **Empty arrays and objects are present.** `[]` and `{}` are not `null`, so they render. For "only when there are items", use `is={(items) => items.length > 0}`.
+- **`fallback` sees the original value**, `User | null` here, because it renders both for `null` and for a value that failed `is`.
+- **`Switch` only looks at its direct `Match` children.** A `Match` inside a fragment or another component is not a branch.
+- **Promise values need React 19.** On React 18 a Promise value throws an error saying so; plain values work on both.
 
 ## See also
 

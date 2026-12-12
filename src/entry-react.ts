@@ -1,5 +1,5 @@
 /**
- * React hooks and components: `useStream`/`StreamRenderer`, `Providers`, `useDynamicRefs`, `usePreventAutoFocus` (peers `react`, `@tanstack/react-query`).
+ * React hooks and components: `useStream`/`StreamRenderer`, `When`/`Switch`/`Match`, `Providers`, `useDynamicRefs`, `usePreventAutoFocus` (peers `react`, `@tanstack/react-query`).
  *
  * Import from `@xtandard/lib/react`.
  *
@@ -9,6 +9,7 @@
 export { useStream, StreamRenderer } from "./stream-renderer.tsx";
 export { Providers, provider } from "./providers.tsx";
 export type { AnyProps, ProviderSpec, ProvidersProps } from "./providers.tsx";
+export * from "./entry-react-flow.ts";
 export { usePreventAutoFocus } from "./use-prevent-auto-focus.ts";
 export { useDynamicRefs } from "./use-dynamic-refs.ts";
 export type { DynamicRefGetter, UseDynamicRefsOptions, RefMap } from "./use-dynamic-refs.ts";
