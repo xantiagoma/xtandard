@@ -3,7 +3,7 @@ title: "React"
 description: "React helpers: useStream and StreamRenderer for rendering generators and async iterables, Providers for flat provider trees, plus focus and dynamic-ref hooks."
 ---
 
-`@xtandard/lib/react` has two kinds of helpers. `useStream` and `StreamRenderer` render a **stream** (a generator, async iterable, array or `AsyncChannel`) as it produces values, on top of TanStack Query. `Providers`, `usePreventAutoFocus` and `useDynamicRefs` are small, dependency-free hooks and components for everyday React code.
+`@xtandard/lib/react` has two kinds of helpers. `useStream` and `StreamRenderer` render a **stream** (a generator, async iterable, array or `AsyncChannel`) as it produces values, on top of TanStack Query. `When`, `Switch` and `Match` render conditionally with typed render functions. `Providers`, `usePreventAutoFocus` and `useDynamicRefs` are small, dependency-free hooks and components for everyday React code.
 
 ```sh
 npm install @xtandard/lib react @tanstack/react-query
@@ -224,6 +224,104 @@ function Sections({ ids }: { ids: string[] }) {
 ```
 
 `getRef(key)` returns the same ref object for the same key across renders. Calling it without a key (or with `""`) returns `undefined`. The `prefix` option namespaces the map: changing `prefix` throws away all refs and starts a new map. Refs for keys that disappear are not removed; that is fine for lists of bounded size.
+
+## `When`, `Switch` and `Match`
+
+Conditional rendering without ternaries or `&&`. Import from `@xtandard/lib/react/when` (only peer: `react`; also re-exported by `@xtandard/lib/react`).
+
+```tsx
+import { When, Switch, Match } from "@xtandard/lib/react/when";
+
+<When value={user} fallback={<Login />}>
+  {(u) => <p>Hi {u.name}</p>} {/* u: User, never null */}
+</When>;
+```
+
+**What counts as present.** `When` renders its children when `value` is not `null`, `undefined` or `false`. That is not JavaScript truthiness: `0` and `""` are present and render. That avoids the classic `{count && <Badge />}` that paints a stray `0`, and keeps "0 items" a state you can show. Pass `is={Boolean}` when you do want truthiness.
+
+| `value`                      | `{value && …}` | `When`              |
+| ---------------------------- | -------------- | ------------------- |
+| `null`, `undefined`, `false` | nothing        | `fallback`          |
+| `0`                          | paints `0`     | children, with `0`  |
+| `""`                         | nothing        | children, with `""` |
+| anything else                | children       | children            |
+
+**Typed render functions.** A function child receives the value with `null`, `undefined` and `false` removed: a `User | null` becomes `User`, a `boolean` becomes `true`. A type-guard `is` narrows further; a plain predicate filters without narrowing. `is` only runs on a present value.
+
+```tsx
+<When value={user} is={(u): u is Admin => u.role === "admin"}>
+  {(admin) => <AdminPanel perms={admin.perms} />}
+</When>
+
+<When value={count} is={(n) => n > 10}>{(n) => <Badge>{n}</Badge>}</When>
+
+<When value={user} not>
+  <Login />
+</When>
+```
+
+`fallback` takes a node or a function of the original value. With `not` the roles swap: `children` renders when the condition fails and `fallback` gets the present value.
+
+**Many branches.** `Switch` renders the first `Match` that matches, or its `fallback`. Each `Match` narrows its own value. Only direct `Match` children count; `false`/`null` children (a conditional branch) are skipped.
+
+```tsx
+<Switch fallback={<Empty />}>
+  <Match value={error}>{(e) => <ErrorBox error={e} />}</Match>
+  <Match value={isLoading}>
+    <Spinner />
+  </Match>
+  <Match value={data} is={(d) => d.items.length > 0}>
+    {(d) => <List items={d.items} />}
+  </Match>
+</Switch>
+```
+
+### Promise values (sync/async-adaptive)
+
+The color follows the input, as in the rest of the library ([the pattern](@BASE@/guides/sync-async-adaptive/)): a plain value renders synchronously, with no hooks, on React 18 or 19. A Promise (any thenable) suspends until it settles, through React 19's `use()`, and the child gets the resolved, present value.
+
+```tsx
+<When
+  value={userPromise}
+  pending={<Skeleton />}
+  catch={(e) => <Retry error={e} />}
+  fallback={<Login />}
+>
+  {(u) => u.name} {/* u: User */}
+</When>
+```
+
+- **`pending`** wraps the component in its own `<Suspense>`. Without it, the nearest Suspense boundary shows.
+- **`catch`** receives the promise's rejection reason. It only catches that rejection: an error thrown while rendering `children` still reaches your error boundary, so a bug never hides behind `catch`. Without `catch`, the rejection reaches the error boundary too.
+- **`Switch`** checks branches in order and awaits a branch's promise only when it gets there (short-circuit). `pending` and `catch` work on `Switch` as on `When`.
+
+Two rules, both from how React renders:
+
+- **The promise must be stable across renders.** Take it from a loader, a query, `cache()` or `useMemo`; a promise created during render is new on every render and suspends forever.
+- **`is` stays synchronous.** An async predicate would create a new promise on each render, so the library does not offer one; await the data first, then decide.
+
+A Promise value on React 18 throws an error that says React 19 is needed. Plain values work on both.
+
+### With data libraries
+
+`When` doesn't fetch; it renders whatever you hand it, so no adapter is needed.
+
+```tsx
+// TanStack Query: the data, with Switch for the loading/error states
+const q = useQuery({ queryKey: ["user", id], queryFn: getUser });
+<Switch fallback={<Spinner />}>
+  <Match value={q.error}>{(e) => <ErrorBox error={e} />}</Match>
+  <Match value={q.data}>{(u) => <Profile user={u} />}</Match>
+</Switch>;
+
+// TanStack Query with Suspense: query.promise is stable (needs experimental_prefetchInRender: true)
+<When value={q.promise} pending={<Spinner />} catch={(e) => <ErrorBox error={e} />}>
+  {(u) => <Profile user={u} />}
+</When>;
+
+// SWR, React Router loaders, server components: pass `data`, or a stable promise
+<When value={data}>{(u) => <Profile user={u} />}</When>;
+```
 
 ## See also
 
