@@ -83,6 +83,8 @@ export const cases = (
       {/* @ts-expect-error the child of a guarded When is Admin, not a string */}
       {(a) => exact<string>()(a)}
     </When>
+    {/* a function value is passed through as is */}
+    <When value={(() => 1) as () => number}>{(fn) => exact<() => number>()(fn)}</When>
     {/* @ts-expect-error `not` was replaced by <Unless> */}
     <When value={maybeUser} not>
       x

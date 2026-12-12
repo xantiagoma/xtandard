@@ -126,6 +126,13 @@ describe("When (sync)", () => {
     await expect.element(screen.getByText("nobody yet")).toBeInTheDocument();
   });
 
+  test("a function value is passed through, not called", async () => {
+    const getLabel = vi.fn(() => "label");
+    const screen = await render(<When value={getLabel}>{(fn) => <span>{fn()}</span>}</When>);
+    await expect.element(screen.getByText("label")).toBeInTheDocument();
+    expect(getLabel).toHaveBeenCalledTimes(1);
+  });
+
   test("is is not called for a missing value", async () => {
     const is = vi.fn(() => true);
     await render(
