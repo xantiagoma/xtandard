@@ -246,7 +246,7 @@ import { When, Switch, Match } from "@xtandard/lib/react/when";
 | `""`                         | nothing        | children, with `""` |
 | anything else                | children       | children            |
 
-**Typed render functions.** A function child receives the value with `null`, `undefined` and `false` removed: a `User | null` becomes `User`, a `boolean` becomes `true`. A type-guard `is` narrows further; a plain predicate filters without narrowing. `is` only runs on a present value.
+**Typed render functions.** A function child receives the value with `null`, `undefined` and `false` removed: a `User | null` becomes `User`, a `boolean` becomes `true`. A type-guard `is` narrows further; a plain predicate filters without narrowing. `is` only runs on a present value, so its parameter is typed without `null` and `u.role` is safe: for a `null` value the check stops before calling `is` and the `fallback` renders.
 
 ```tsx
 <When value={user} is={(u): u is Admin => u.role === "admin"}>
@@ -322,6 +322,14 @@ const q = useQuery({ queryKey: ["user", id], queryFn: getUser });
 // SWR, React Router loaders, server components: pass `data`, or a stable promise
 <When value={data}>{(u) => <Profile user={u} />}</When>;
 ```
+
+### Gotchas
+
+- **Write the type predicate explicitly.** `is={(u): u is Admin => u.role === "admin"}` narrows the child to `Admin`. `is={(u) => u.role === "admin"}` filters the same way at runtime, but the child keeps `User`. TypeScript 5.5+ sometimes infers the predicate on its own (when `User` is a discriminated union such as `Member | Admin`), not when the field holds the union (`role: "admin" | "member"`); being explicit always works. A reusable guard passes as is: `is={isAdmin}`.
+- **TypeScript trusts the guard.** `(u): u is Admin => true` compiles and types the child as `Admin`. That is how type guards work everywhere (`array.filter` too), so keep the predicate honest.
+- **`fallback` sees the original value**, `User | null` here, because it renders both for `null` and for a value that failed `is`.
+- **`Switch` only looks at its direct `Match` children.** A `Match` inside a fragment or another component is not a branch.
+- **Promise values need React 19.** On React 18 a Promise value throws an error saying so; plain values work on both.
 
 ## See also
 
