@@ -21,3 +21,4 @@ export * from "./pagination.ts";
 export { parseSortParam, serializeSort, type SortParamInput } from "./sort.ts";
 export * from "./resource-metadata.ts";
 export * from "./resource-options.ts";
+export { conditionCall, isConditionField } from "./condition.ts";

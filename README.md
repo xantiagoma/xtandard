@@ -518,6 +518,10 @@ conditions, values }`; `"refuse"` returns a `Result` naming each unknown field /
   wrong kind / wrong operator / wrong value, so a typo never widens a query to
   every row. Use it for user-facing filters. Depth is always capped (100), checked
   without recursion.
+- **Condition fields:** `conditionField({ kind, operators, where })` declares a field
+  whose condition is computed (an `exists (…)` semi-join, a rule, a relation filter):
+  `where` gets the operator and value and answers with the adapter's own expression
+  (drizzle, kysely, knex, sql-tag, memory, mongo, prisma, drizzle-rqb v2, elasticsearch).
 - The **`date` kind is injected** — its DST-aware `resolveDate` (→ `[gte, lt)`)
   and chip-label `describeDate` are passed in, so no date library is bundled.
 - **TanStack Table** (`@xtandard/lib/filters/tanstack-table`, zero deps, v8 and

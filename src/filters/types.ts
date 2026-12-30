@@ -238,3 +238,59 @@ export type StrictnessOptions<
   /** Size limits; giving them makes the call return a `Result`. */
   limits?: L;
 };
+
+// ── condition fields (a field whose condition is computed, not a column) ──
+
+/** The operators a `kind` accepts (`OperatorOf<"boolean">` → `"eq" | "ne" | "isNull" | "isNotNull"`). */
+export type OperatorOf<K extends FieldKind> = Extract<FieldFilter, { kind: K }>["operator"];
+
+type ScalarOf<K extends FieldKind> = K extends "number"
+  ? number
+  : K extends "boolean"
+    ? boolean
+    : K extends "date"
+      ? Date
+      : string;
+type ElementOf<K extends FieldKind> = K extends "number"
+  ? number
+  : K extends "array"
+    ? string | number
+    : string;
+
+/**
+ * What a condition field's `where` receives for one model operator `O` of kind `K`: the
+ * condition as the portable compiler lowered it, without its field. Most operators arrive as
+ * themselves (`{ operator: "eq", value: true }`); `between` arrives as two calls
+ * (`gte` and `lte`, ANDed), `notBetween` as `lt` / `gt` (ORed), and a `date` preset as `gte` /
+ * `lt` with the resolved `Date`s (the same lowering every column gets).
+ */
+export type ConditionCall<K extends FieldKind, O extends string = OperatorOf<K>> = O extends
+  | "isNull"
+  | "isNotNull"
+  ? { operator: O }
+  : K extends "date"
+    ? { operator: "gte" | "lt"; value: Date }
+    : O extends "inArray" | "notInArray" | "arrayContains" | "arrayContained" | "arrayOverlaps"
+      ? { operator: O; values: ElementOf<K>[] }
+      : O extends "between"
+        ? { operator: "gte" | "lte"; value: number }
+        : O extends "notBetween"
+          ? { operator: "lt" | "gt"; value: number }
+          : { operator: O; value: ScalarOf<K> };
+
+/** Any {@link ConditionCall}: what a renderer hands a condition field, before narrowing. */
+export type AnyConditionCall = {
+  operator: CompiledOp;
+  value?: ScalarValue;
+  values?: (string | number | boolean | Date)[];
+};
+
+/**
+ * The renderer-independent part of a condition field: its `kind` (what filters it accepts) and
+ * the `operators` it allows (anything else is `wrong_operator`, in every `unknown` mode, since
+ * no column backs it). Each adapter's `conditionField` adds a `where` typed to its expression.
+ */
+export type ConditionFieldBase<K extends FieldKind = FieldKind> = {
+  kind: K;
+  operators: readonly OperatorOf<K>[];
+};

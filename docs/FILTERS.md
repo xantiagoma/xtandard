@@ -998,6 +998,75 @@ Notes:
   array helpers stay Postgres-only. `drizzle-rqb`'s v1 callback does the same;
   its v2 object can't (see the RQB section).
 
+### Condition fields (a computed condition, not a column)
+
+A field of the spec is usually a column. `conditionField` declares one whose condition is
+**computed**: `where` receives the operator and the value and answers with the adapter's own
+expression. Use it for an `exists (…)` that PostgreSQL turns into a semi-join, a rule over
+several columns (a `state` that is a rule), or a condition that should use its own index ("has
+an open report").
+
+```ts
+import { and, eq, exists, not, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
+import { buildWhere, conditionField, textField } from "@xtandard/lib/filters/drizzle";
+
+const openReports = new QueryBuilder()
+  .select({ one: sql`1` })
+  .from(report)
+  .where(and(eq(report.spaceId, space.id), eq(report.open, true)));
+
+const spec = {
+  state: textField({ column: space.state }),
+  hasOpenReport: conditionField({
+    kind: "boolean",
+    operators: ["eq"],
+    where: ({ value }) => (value ? exists(openReports) : not(exists(openReports))),
+  }),
+};
+buildWhere({
+  spec,
+  filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: true } }],
+});
+// → exists (select 1 from "report" where ("report"."space_id" = "space"."id" and "report"."open" = $1))
+```
+
+Forcing the expression into a column field (`booleanField({ column: sql`exists (…)` })`, a type
+error) renders `exists (…) = $1`. PostgreSQL accepts that, but it plans it as a per-row
+`SubPlan`. A bare `exists`/`not exists` is pulled up into a semi-join or anti-join. The test
+suite checks both plans on real Postgres.
+
+How it fits:
+
+- **The AST doesn't change.** The compiler lowers a condition field's filter like a column's,
+  and the renderer hands each lowered leaf to `where` instead of a column. So `between` arrives
+  as two calls (`gte`, `lte`, ANDed), `notBetween` as `lt` / `gt` (ORed), a `date` preset as
+  `gte` / `lt` with the resolved `Date`s, and `isNull` / `isNotNull` without a value. The
+  argument is typed from `kind` and `operators` (`ConditionCall<K, O>`), e.g.
+  `{ operator: "eq"; value: boolean }`. Return `undefined` to add nothing.
+- **It is a field like any other.** It works inside `not`/`and`/`or` (each renderer negates it
+  its own way: SQL `not (…)`, Mongo `$nor`, Prisma/RQB `NOT`, Elasticsearch `must_not`), with
+  `unknown` (a wrong kind is `wrong_kind`), and with `describeColumnFilter`.
+- **`operators` is an allow-list in every mode.** No column backs the field, so an operator
+  outside it is `wrong_operator`, and it is dropped even under the default `"drop"`.
+
+| Adapter             | `where` answers with                                             |
+| ------------------- | ---------------------------------------------------------------- |
+| `/drizzle`          | `SQL` (or `undefined`)                                           |
+| `/kysely`           | an `Expression<SqlBool>` (`sql<SqlBool>`…``, `eb.exists(…)`)     |
+| `/knex`             | a raw `{ sql, bindings }` fragment (`?` placeholders)            |
+| `/sql-tag`          | a fragment of the `sql` tag, passed as `where`'s second argument |
+| `/memory`           | a row test `(row) => boolean \| null` (`null` = UNKNOWN)         |
+| `/mongo`            | a Mongo filter object (`$elemMatch`, `$expr`, …)                 |
+| `/prisma`           | a Prisma `where` object (relation filters: `some`/`none`)        |
+| `/drizzle-rqb` (v2) | an RQB v2 `where` object (relation filter, `RAW`)                |
+| `/elasticsearch`    | a Query DSL clause (`nested`, `script`, …)                       |
+
+Not supported: `/postgrest` has no expression to hand back (PostgREST filters are
+`column=op.value` pairs; use an embedded-resource filter or a view column instead), and the
+drizzle-rqb **v1** callback builders (`buildRqbV1Where`) keep column-only specs. The TanStack
+bridge needs nothing: its `kinds` just name the field.
+
 ## Sorting
 
 `Sort` is a `{ field, dir }[]`. Parse the compact query form and render it
@@ -1576,6 +1645,9 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
   `FilterLimitProblem`, `FilterIssue`, `FilterLimits`, `FilterPath`, `FilterOutcome`,
   `StrictnessOptions`, `Result`, `MAX_FILTER_DEPTH`, `FilterLimitError`,
   `isWithinFilterDepth`.
+- **Condition fields:** `ConditionCall`, `AnyConditionCall`, `OperatorOf`,
+  `ConditionFieldBase`, `conditionCall`, `isConditionField` (each adapter exports its own
+  typed `conditionField`).
 - **Compact URL codec:** `compactFilterNode`, `expandFilterNode`,
   `compactFilters`, `expandFilters`, `createFilterUrlCodec`, `OPERATOR_CODE`,
   `operatorFromCode`, `UNIT_CODE`, `unitFromCode`, `CompactNode`, `CompactLeaf`.
@@ -1612,18 +1684,18 @@ type.
 
 ### Adapters
 
-| Entry            | Peer                       | Key exports                                                                                                                                                                                                                                          |
-| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/drizzle`       | `drizzle-orm` (v0.45 ∪ v1) | `buildWhere`, `buildFilterNode`, `toDrizzleWhere`, `buildOrderBy`, `createDrizzleKeyset`, `combineWhere`, `dateField`/…, `FieldSpec`, `FilterSpec`, `ColumnOf`                                                                                       |
-| `/drizzle-rqb`   | —                          | v2 (object): `buildWhere`, `buildFilterNode`, `toDrizzleRqbWhere`, `DrizzleRqbWhere`. v1 (callback): `buildRqbV1Where`, `buildRqbV1FilterNode`, `toDrizzleRqbV1Callback`, `RqbV1Operators`, `RqbV1Sql`. Shared `dateField`/…, `DrizzleRqbFilterSpec` |
-| `/kysely`        | `kysely`                   | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toKyselyWhere`, `dateField`/…, `KyselyFilterSpec`, `SqlDialect`                                                                                                                                    |
-| `/knex`          | —                          | `buildWhereSql`, `buildFilterNodeSql`, `applyFiltersToKnex`, `toFilterWhereSql`, `dateField`/…, `KnexFilterSpec`, `SqlDialect`                                                                                                                       |
-| `/sql-tag`       | —                          | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toSqlTagWhere`, `dateField`/…, `SqlTagFilterSpec`, `SqlTag`, `SqlTagFragment`, `SqlDialect`                                                                                                        |
-| `/mongo`         | —                          | `buildFilter`, `buildFilterNode`, `toMongoFilter`, `dateField`/…, `MongoFilterSpec`, `MongoFilter`                                                                                                                                                   |
-| `/prisma`        | —                          | `buildWhere`, `buildFilterNode`, `toPrismaWhere`, `dateField`/…, `PrismaFilterSpec`, `PrismaWhere`                                                                                                                                                   |
-| `/memory`        | —                          | `buildFilterPredicate`, `buildFilterNodePredicate`, `toFilterPredicate`, `applyFiltersToArray`, `buildComparator`, `createMemoryKeyset`, `createMemoryPaginator`, `dateField`/…, `MemoryFilterSpec`, `MemoryDialect`                                 |
-| `/postgrest`     | —                          | `buildParams`, `buildFilterNode`, `toPostgrestParams`, `applyParamsToPostgrest`, `applyFiltersToPostgrest`, `buildOrder`, `formatOrder`, `createPostgrestKeyset`, `dateField`/…, `PostgrestFilterSpec`, `PostgrestParams`, `PostgrestOrderTerm`      |
-| `/elasticsearch` | —                          | `buildQuery`, `buildFilterNode`, `toElasticsearchQuery`, `buildSort`, `createElasticsearchKeyset`, `dateField`/…, `ElasticsearchFilterSpec`, `ElasticsearchQuery`, `ElasticsearchSort`                                                               |
+| Entry            | Peer                       | Key exports                                                                                                                                                                                                                                                            |
+| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/drizzle`       | `drizzle-orm` (v0.45 ∪ v1) | `buildWhere`, `buildFilterNode`, `toDrizzleWhere`, `conditionField`, `buildOrderBy`, `createDrizzleKeyset`, `combineWhere`, `dateField`/…, `FieldSpec`, `FilterSpec`, `ColumnOf`                                                                                       |
+| `/drizzle-rqb`   | —                          | v2 (object): `buildWhere`, `buildFilterNode`, `toDrizzleRqbWhere`, `conditionField`, `DrizzleRqbWhere`. v1 (callback): `buildRqbV1Where`, `buildRqbV1FilterNode`, `toDrizzleRqbV1Callback`, `RqbV1Operators`, `RqbV1Sql`. Shared `dateField`/…, `DrizzleRqbFilterSpec` |
+| `/kysely`        | `kysely`                   | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toKyselyWhere`, `conditionField`, `dateField`/…, `KyselyFilterSpec`, `SqlDialect`                                                                                                                                    |
+| `/knex`          | —                          | `buildWhereSql`, `buildFilterNodeSql`, `applyFiltersToKnex`, `toFilterWhereSql`, `conditionField`, `dateField`/…, `KnexFilterSpec`, `SqlDialect`                                                                                                                       |
+| `/sql-tag`       | —                          | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toSqlTagWhere`, `conditionField`, `dateField`/…, `SqlTagFilterSpec`, `SqlTag`, `SqlTagFragment`, `SqlDialect`                                                                                                        |
+| `/mongo`         | —                          | `buildFilter`, `buildFilterNode`, `toMongoFilter`, `conditionField`, `dateField`/…, `MongoFilterSpec`, `MongoFilter`                                                                                                                                                   |
+| `/prisma`        | —                          | `buildWhere`, `buildFilterNode`, `toPrismaWhere`, `conditionField`, `dateField`/…, `PrismaFilterSpec`, `PrismaWhere`                                                                                                                                                   |
+| `/memory`        | —                          | `buildFilterPredicate`, `buildFilterNodePredicate`, `toFilterPredicate`, `conditionField`, `applyFiltersToArray`, `buildComparator`, `createMemoryKeyset`, `createMemoryPaginator`, `dateField`/…, `MemoryFilterSpec`, `MemoryDialect`                                 |
+| `/postgrest`     | —                          | `buildParams`, `buildFilterNode`, `toPostgrestParams`, `applyParamsToPostgrest`, `applyFiltersToPostgrest`, `buildOrder`, `formatOrder`, `createPostgrestKeyset`, `dateField`/…, `PostgrestFilterSpec`, `PostgrestParams`, `PostgrestOrderTerm`                        |
+| `/elasticsearch` | —                          | `buildQuery`, `buildFilterNode`, `toElasticsearchQuery`, `conditionField`, `buildSort`, `createElasticsearchKeyset`, `dateField`/…, `ElasticsearchFilterSpec`, `ElasticsearchQuery`, `ElasticsearchSort`                                                               |
 
 ## Gotchas & FAQ
 

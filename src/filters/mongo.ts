@@ -1,6 +1,20 @@
 import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
-import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
+import type {
+  AnyConditionCall,
+  FilterLimits,
+  FilterOutcome,
+  StrictnessOptions,
+  UnknownMode,
+} from "./types.ts";
+import {
+  compileSpecOf,
+  conditionCall,
+  conditionFor,
+  conditionsOf,
+  makeConditionField,
+  type ConditionFieldOf,
+} from "./condition.ts";
 import type { ColumnFilter, CompiledCond, CompiledWhere, FieldKind, FilterNode } from "./types.ts";
 
 /** One allow-listed field: its filter kind plus the document field path (`"name"`,
@@ -121,6 +135,37 @@ export const booleanField = field("boolean");
  */
 export const arrayField = field("array");
 
+/** A condition field (see {@link conditionField}): kind, allowed operators and its `where`. */
+export type MongoConditionFieldSpec = ConditionFieldOf<MongoFilter, []>;
+
+/**
+ * Allow-list a public field whose condition is **computed**, not one path: `where` receives the
+ * operator and the value and answers with a Mongo filter object (`$elemMatch`, `$expr`, …). It works like any field: inside `not`/`and`/`or`, with `unknown` (an operator
+ * outside `operators` is `wrong_operator`, in every mode) and with `describeColumnFilter`. `where`
+ * gets the condition as the compiler lowered it (`between` → `gte` + `lte`, a `date` preset →
+ * `gte` + `lt` with resolved `Date`s), typed from `kind` and `operators`.
+ *
+ * @example
+ * ```ts
+ * import { buildFilter, conditionField } from "@xtandard/lib/filters/mongo";
+ *
+ * const spec = {
+ *   hasOpenReport: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }) =>
+ *       value ? { reports: { $elemMatch: { open: true } } } : { reports: { $not: { $elemMatch: { open: true } } } },
+ *   }),
+ * };
+ * buildFilter({
+ *   spec,
+ *   filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: true } }],
+ * });
+ * // → { filter: { reports: { $elemMatch: { open: true } } } }
+ * ```
+ */
+export const conditionField = makeConditionField<MongoFilter, []>();
+
 const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // SQL LIKE pattern → regex source: `%` → `.*`, `_` → `.`, `\x` → literal x.
@@ -222,11 +267,16 @@ function condDoc(path: string, cond: CompiledCond): MongoFilter {
 export function toMongoFilter(input: {
   where: CompiledWhere | null;
   paths: Record<string, string>;
+  /** Condition fields' `where`s (see `conditionField`); a field here wins over `paths`. */
+  conditions?: Record<string, (call: AnyConditionCall) => MongoFilter>;
 }): MongoFilter | undefined {
   assertCompiledDepth(input.where, "toMongoFilter");
   const render = (node: CompiledWhere): MongoFilter | undefined => {
     switch (node.type) {
       case "cond": {
+        const condition = conditionFor(input.conditions, node.cond.field);
+        if (condition) return condition(conditionCall(node.cond));
+
         const path = input.paths[node.cond.field];
 
         return path === undefined ? undefined : condDoc(path, node.cond);
@@ -249,10 +299,10 @@ export function toMongoFilter(input: {
   return input.where ? render(input.where) : undefined;
 }
 
-const pathsOf = (spec: MongoFilterSpec): Record<string, string> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.path]));
-const kindsOf = (spec: MongoFilterSpec): Record<string, FieldKind> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.kind]));
+const pathsOf = (
+  spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>,
+): Record<string, string> =>
+  Object.fromEntries(Object.entries(spec).flatMap(([f, s]) => ("path" in s ? [[f, s.path]] : [])));
 
 /**
  * Compile a flat, AND-combined list of column filters into a Mongo filter object. Only fields
@@ -276,28 +326,28 @@ const kindsOf = (spec: MongoFilterSpec): Record<string, FieldKind> =>
  */
 export function buildFilter<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, M, L>;
 export function buildFilter<L extends FilterLimits | undefined>(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, "drop", L>;
 export function buildFilter(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits?: undefined },
 ): { filter: MongoFilter | undefined };
 export function buildFilter(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & StrictnessOptions,
@@ -305,13 +355,17 @@ export function buildFilter(
   const run = runCompileFilters({
     unknown: input.unknown,
     limits: input.limits,
-    spec: kindsOf(input.spec),
+    ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
   return shapeOutcome(input, run, (where) => ({
-    filter: toMongoFilter({ where, paths: pathsOf(input.spec) }),
+    filter: toMongoFilter({
+      where,
+      paths: pathsOf(input.spec),
+      conditions: conditionsOf<MongoFilter, []>(input.spec),
+    }),
   }));
 }
 
@@ -336,28 +390,28 @@ export function buildFilterNode<
   L extends FilterLimits | undefined = undefined,
 >(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, M, L>;
 export function buildFilterNode<L extends FilterLimits | undefined>(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, "drop", L>;
 export function buildFilterNode(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits?: undefined },
 ): { filter: MongoFilter | undefined };
 export function buildFilterNode(
   input: {
-    spec: MongoFilterSpec;
+    spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & StrictnessOptions,
@@ -365,12 +419,16 @@ export function buildFilterNode(
   const run = runCompileFilterNode({
     unknown: input.unknown,
     limits: input.limits,
-    spec: kindsOf(input.spec),
+    ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
   return shapeOutcome(input, run, (where) => ({
-    filter: toMongoFilter({ where, paths: pathsOf(input.spec) }),
+    filter: toMongoFilter({
+      where,
+      paths: pathsOf(input.spec),
+      conditions: conditionsOf<MongoFilter, []>(input.spec),
+    }),
   }));
 }

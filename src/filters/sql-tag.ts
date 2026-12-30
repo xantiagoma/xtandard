@@ -6,7 +6,21 @@ import {
   sqlTextOp,
 } from "./compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
-import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
+import type {
+  AnyConditionCall,
+  FilterLimits,
+  FilterOutcome,
+  StrictnessOptions,
+  UnknownMode,
+} from "./types.ts";
+import {
+  compileSpecOf,
+  conditionCall,
+  conditionFor,
+  conditionsOf,
+  makeConditionField,
+  type ConditionFieldOf,
+} from "./condition.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -155,6 +169,41 @@ export const booleanField = field("boolean");
  */
 export const arrayField = field("array");
 
+/** A condition field (see {@link conditionField}): kind, allowed operators and its `where`. */
+export type SqlTagConditionFieldSpec = ConditionFieldOf<unknown, [sql: SqlTag]>;
+
+/**
+ * Allow-list a public field whose condition is **computed**, not a column: `where` receives the
+ * operator and the value, plus the `sql` tag you pass to `buildWhere`, and answers with a fragment
+ * of that tag. It works like any field: inside `not`/`and`/`or`, with `unknown` (an operator
+ * outside `operators` is `wrong_operator`, in every mode) and with `describeColumnFilter`. `where`
+ * gets the condition as the compiler lowered it (`between` → `gte` + `lte`, a `date` preset →
+ * `gte` + `lt` with resolved `Date`s), typed from `kind` and `operators`.
+ *
+ * @example
+ * ```ts
+ * import { buildWhere, conditionField } from "@xtandard/lib/filters/sql-tag";
+ *
+ * const spec = {
+ *   hasOpenReport: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }, sql) =>
+ *       value
+ *         ? sql`EXISTS (SELECT 1 FROM report r WHERE r.space_id = space.id AND r.open)`
+ *         : sql`NOT EXISTS (SELECT 1 FROM report r WHERE r.space_id = space.id AND r.open)`,
+ *   }),
+ * };
+ * const { where } = buildWhere({
+ *   sql,
+ *   spec,
+ *   filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: true } }],
+ * });
+ * // await sql`SELECT * FROM space WHERE ${where ?? sql`TRUE`}`
+ * ```
+ */
+export const conditionField = makeConditionField<unknown, [sql: SqlTag]>();
+
 // `escapeLike` escapes with a backslash. That is Postgres's default LIKE escape (no clause
 // needed); SQLite has no default escape and MySQL drops its default under
 // NO_BACKSLASH_ESCAPES, so both name it. CHAR(92) is `\` in every MySQL sql_mode, where a
@@ -297,6 +346,8 @@ export function toSqlTagWhere<S extends SqlTag>(input: {
   sql: S;
   where: CompiledWhere | null;
   columns: Record<string, SqlTagTarget>;
+  /** Condition fields' `where`s (see `conditionField`); a field here wins over `columns`. */
+  conditions?: Record<string, (call: AnyConditionCall, sql: SqlTag) => unknown>;
   dialect?: SqlDialect;
 }): SqlTagFragment<S> | undefined {
   assertCompiledDepth(input.where, "toSqlTagWhere");
@@ -305,6 +356,9 @@ export function toSqlTagWhere<S extends SqlTag>(input: {
   const render = (node: CompiledWhere): unknown => {
     switch (node.type) {
       case "cond": {
+        const condition = conditionFor(input.conditions, node.cond.field);
+        if (condition) return condition(conditionCall(node.cond), sql);
+
         const col = input.columns[node.cond.field];
 
         return col === undefined
@@ -329,10 +383,12 @@ export function toSqlTagWhere<S extends SqlTag>(input: {
   return (input.where ? render(input.where) : undefined) as SqlTagFragment<S> | undefined;
 }
 
-const columnsOf = (spec: SqlTagFilterSpec): Record<string, SqlTagTarget> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.column]));
-const kindsOf = (spec: SqlTagFilterSpec): Record<string, FieldKind> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.kind]));
+const columnsOf = (
+  spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>,
+): Record<string, SqlTagTarget> =>
+  Object.fromEntries(
+    Object.entries(spec).flatMap(([f, s]) => ("column" in s ? [[f, s.column]] : [])),
+  );
 
 /**
  * Compile a flat, AND-combined list of column filters into a fragment of your `sql` tag
@@ -366,7 +422,7 @@ export function buildWhere<
 >(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -375,7 +431,7 @@ export function buildWhere<
 export function buildWhere<S extends SqlTag, L extends FilterLimits | undefined>(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -384,7 +440,7 @@ export function buildWhere<S extends SqlTag, L extends FilterLimits | undefined>
 export function buildWhere<S extends SqlTag>(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -393,7 +449,7 @@ export function buildWhere<S extends SqlTag>(
 export function buildWhere<S extends SqlTag>(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -402,7 +458,7 @@ export function buildWhere<S extends SqlTag>(
   const run = runCompileFilters({
     unknown: input.unknown,
     limits: input.limits,
-    spec: kindsOf(input.spec),
+    ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
@@ -412,6 +468,7 @@ export function buildWhere<S extends SqlTag>(
       sql: input.sql,
       where,
       columns: columnsOf(input.spec),
+      conditions: conditionsOf<unknown, [sql: SqlTag]>(input.spec),
       dialect: input.dialect,
     }),
   }));
@@ -441,7 +498,7 @@ export function buildFilterNode<
 >(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -450,7 +507,7 @@ export function buildFilterNode<
 export function buildFilterNode<S extends SqlTag, L extends FilterLimits | undefined>(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -459,7 +516,7 @@ export function buildFilterNode<S extends SqlTag, L extends FilterLimits | undef
 export function buildFilterNode<S extends SqlTag>(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -468,7 +525,7 @@ export function buildFilterNode<S extends SqlTag>(
 export function buildFilterNode<S extends SqlTag>(
   input: {
     sql: S;
-    spec: SqlTagFilterSpec;
+    spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -477,7 +534,7 @@ export function buildFilterNode<S extends SqlTag>(
   const run = runCompileFilterNode({
     unknown: input.unknown,
     limits: input.limits,
-    spec: kindsOf(input.spec),
+    ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
@@ -487,6 +544,7 @@ export function buildFilterNode<S extends SqlTag>(
       sql: input.sql,
       where,
       columns: columnsOf(input.spec),
+      conditions: conditionsOf<unknown, [sql: SqlTag]>(input.spec),
       dialect: input.dialect,
     }),
   }));

@@ -2,7 +2,21 @@ import { createKeysetSpec, type KeysetSortColumn } from "../keyset.ts";
 import type { CursorDirection } from "../pagination.ts";
 import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
-import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
+import type {
+  AnyConditionCall,
+  FilterLimits,
+  FilterOutcome,
+  StrictnessOptions,
+  UnknownMode,
+} from "./types.ts";
+import {
+  compileSpecOf,
+  conditionCall,
+  conditionFor,
+  conditionsOf,
+  makeConditionField,
+  type ConditionFieldOf,
+} from "./condition.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -136,6 +150,38 @@ export const booleanField = make("boolean");
  * ```
  */
 export const arrayField = make("array");
+
+/** A condition field (see {@link conditionField}): kind, allowed operators and its `where`. */
+export type ElasticsearchConditionFieldSpec = ConditionFieldOf<ElasticsearchQuery, []>;
+
+/**
+ * Allow-list a public field whose condition is **computed**, not one field: `where` receives the
+ * operator and the value and answers with a Query DSL clause (`nested`, `script`, …). Under a
+ * `not` the clause goes into `must_not`. It works like any field: inside `not`/`and`/`or`, with `unknown` (an operator
+ * outside `operators` is `wrong_operator`, in every mode) and with `describeColumnFilter`. `where`
+ * gets the condition as the compiler lowered it (`between` → `gte` + `lte`, a `date` preset →
+ * `gte` + `lt` with resolved `Date`s), typed from `kind` and `operators`.
+ *
+ * @example
+ * ```ts
+ * import { buildQuery, conditionField } from "@xtandard/lib/filters/elasticsearch";
+ *
+ * const openReport = { nested: { path: "reports", query: { term: { "reports.open": true } } } };
+ * const spec = {
+ *   hasOpenReport: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }) => (value ? openReport : { bool: { must_not: [openReport] } }),
+ *   }),
+ * };
+ * buildQuery({
+ *   spec,
+ *   filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: true } }],
+ * });
+ * // → { query: { nested: { path: "reports", query: { term: { "reports.open": true } } } } }
+ * ```
+ */
+export const conditionField = makeConditionField<ElasticsearchQuery, []>();
 
 // ── rendering ──
 
@@ -289,12 +335,20 @@ function leafQuery(leaf: Leaf, field: string, want: boolean): ElasticsearchQuery
 export function toElasticsearchQuery(input: {
   where: CompiledWhere | null;
   fields: Record<string, string>;
+  /** Condition fields' `where`s (see `conditionField`); a field here wins over `fields`. */
+  conditions?: Record<string, (call: AnyConditionCall) => ElasticsearchQuery>;
 }): ElasticsearchQuery | undefined {
   assertCompiledDepth(input.where, "toElasticsearchQuery");
   // `want`: render where the node is SQL TRUE (true) or SQL FALSE (false).
   const render = (node: CompiledWhere, want: boolean): ElasticsearchQuery | undefined => {
     switch (node.type) {
       case "cond": {
+        const condition = conditionFor(input.conditions, node.cond.field);
+        if (condition)
+          return want
+            ? condition(conditionCall(node.cond))
+            : { bool: { must_not: [condition(conditionCall(node.cond))] } };
+
         const field = input.fields[node.cond.field];
 
         return field === undefined ? undefined : leafQuery(leafOf(node.cond, field), field, want);
@@ -317,10 +371,12 @@ export function toElasticsearchQuery(input: {
   return input.where ? render(input.where, true) : undefined;
 }
 
-const fieldsOf = (spec: ElasticsearchFilterSpec): Record<string, string> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.field]));
-const kindsOf = (spec: ElasticsearchFilterSpec): Record<string, FieldKind> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.kind]));
+const fieldsOf = (
+  spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(spec).flatMap(([f, s]) => ("field" in s ? [[f, s.field]] : [])),
+  );
 
 /**
  * Compile a flat, AND-combined list of column filters into a Query DSL clause. Only fields in
@@ -347,28 +403,28 @@ const kindsOf = (spec: ElasticsearchFilterSpec): Record<string, FieldKind> =>
  */
 export function buildQuery<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ query: ElasticsearchQuery | undefined }, M, L>;
 export function buildQuery<L extends FilterLimits | undefined>(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ query: ElasticsearchQuery | undefined }, "drop", L>;
 export function buildQuery(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits?: undefined },
 ): { query: ElasticsearchQuery | undefined };
 export function buildQuery(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
   } & StrictnessOptions,
@@ -376,13 +432,17 @@ export function buildQuery(
   const run = runCompileFilters({
     unknown: input.unknown,
     limits: input.limits,
-    spec: kindsOf(input.spec),
+    ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
   return shapeOutcome(input, run, (where) => ({
-    query: toElasticsearchQuery({ where, fields: fieldsOf(input.spec) }),
+    query: toElasticsearchQuery({
+      where,
+      fields: fieldsOf(input.spec),
+      conditions: conditionsOf<ElasticsearchQuery, []>(input.spec),
+    }),
   }));
 }
 
@@ -411,28 +471,28 @@ export function buildFilterNode<
   L extends FilterLimits | undefined = undefined,
 >(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ query: ElasticsearchQuery | undefined }, M, L>;
 export function buildFilterNode<L extends FilterLimits | undefined>(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ query: ElasticsearchQuery | undefined }, "drop", L>;
 export function buildFilterNode(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & { unknown?: "drop"; limits?: undefined },
 ): { query: ElasticsearchQuery | undefined };
 export function buildFilterNode(
   input: {
-    spec: ElasticsearchFilterSpec;
+    spec: Record<string, ElasticsearchFieldSpec | ElasticsearchConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
   } & StrictnessOptions,
@@ -440,13 +500,17 @@ export function buildFilterNode(
   const run = runCompileFilterNode({
     unknown: input.unknown,
     limits: input.limits,
-    spec: kindsOf(input.spec),
+    ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
   return shapeOutcome(input, run, (where) => ({
-    query: toElasticsearchQuery({ where, fields: fieldsOf(input.spec) }),
+    query: toElasticsearchQuery({
+      where,
+      fields: fieldsOf(input.spec),
+      conditions: conditionsOf<ElasticsearchQuery, []>(input.spec),
+    }),
   }));
 }
 
