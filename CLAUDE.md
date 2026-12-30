@@ -82,6 +82,7 @@ Do NOT create separate config files for vitest, oxlint, or oxfmt.
 @xtandard/lib/pagination   → pagination, keyset helpers + raw SQL adapters
 @xtandard/lib/filters      → filter model (TS types) + portable compileFilters→CompiledWhere AST + sort/describe (zero deps; validation-lib-free; FE-safe)
 @xtandard/lib/filters/valibot → optional valibot schemas for the model (peer: valibot, @js-temporal/polyfill)
+@xtandard/lib/filters/typebox → TypeBox schemas for the model (peer: typebox)
 @xtandard/lib/filters/drizzle → renders the AST to Drizzle WHERE + keyset (peer: drizzle-orm); date resolveDate INJECTED
 @xtandard/lib/filters/kysely  → renders the AST to a Kysely boolean expr (peer: kysely)
 @xtandard/lib/filters/knex    → renders the AST to raw parameterized SQL (no driver dep)

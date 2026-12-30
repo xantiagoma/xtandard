@@ -9,7 +9,8 @@ PostgREST/Supabase, Elasticsearch/OpenSearch, in memory, or your own).
 - The **core** (`@xtandard/lib/filters`) is **validation-library-free** and
   **driver-free**: plain TS types + `compileFilters`.
 - **Validation is optional and pluggable**: ready-made schemas for **valibot,
-  Zod, ArkType, and Effect** (`@xtandard/lib/filters/{valibot,zod,arktype,effect}`),
+  Zod, ArkType, Effect, and TypeBox**
+  (`@xtandard/lib/filters/{valibot,zod,arktype,effect,typebox}`),
   or bring any Standard-Schema validator and target the same shape.
 - The **`date` kind is injected** (no date library is bundled).
 
@@ -185,16 +186,17 @@ const node: FilterNode = {
 
 Any request crossing a trust boundary (an HTTP body, a URL) must be validated
 before it reaches an adapter — `buildWhere` consumes already-typed objects and
-never validates. The library **ships ready-made schemas for four validators** as
+never validates. The library **ships ready-made schemas for five validators** as
 optional subpaths; import the one you already use:
 
-| Validator     | Subpath                           | Peers                                |
-| ------------- | --------------------------------- | ------------------------------------ |
-| valibot       | `@xtandard/lib/filters/valibot`   | `valibot` + `@js-temporal/polyfill`  |
-| Zod           | `@xtandard/lib/filters/zod`       | `zod` + `@js-temporal/polyfill`      |
-| ArkType       | `@xtandard/lib/filters/arktype`   | `arktype` + `@js-temporal/polyfill`  |
-| Effect Schema | `@xtandard/lib/filters/effect`    | `effect` 3 + `@js-temporal/polyfill` |
-| Effect Schema | `@xtandard/lib/filters/effect/v4` | `effect` 4 + `@js-temporal/polyfill` |
+| Validator     | Subpath                           | Peers                                 |
+| ------------- | --------------------------------- | ------------------------------------- |
+| valibot       | `@xtandard/lib/filters/valibot`   | `valibot` + `@js-temporal/polyfill`   |
+| Zod           | `@xtandard/lib/filters/zod`       | `zod` + `@js-temporal/polyfill`       |
+| ArkType       | `@xtandard/lib/filters/arktype`   | `arktype` + `@js-temporal/polyfill`   |
+| Effect Schema | `@xtandard/lib/filters/effect`    | `effect` 3 + `@js-temporal/polyfill`  |
+| Effect Schema | `@xtandard/lib/filters/effect/v4` | `effect` 4 + `@js-temporal/polyfill`  |
+| TypeBox       | `@xtandard/lib/filters/typebox`   | `typebox` 1 + `@js-temporal/polyfill` |
 
 Each subpath exports the **same names** — `FieldFilterSchema`,
 `ColumnFilterSchema`, `FiltersRequestSchema` (the flat AND list),
@@ -203,19 +205,29 @@ Each subpath exports the **same names** — `FieldFilterSchema`,
 Every one validates `timeZone` as a real IANA id and `anchor`/`end` as
 `Temporal.PlainDateTime` strings, and a `*.test-d.ts` asserts each schema's
 inferred output **equals** the model type — so they can't drift. A runtime test
-runs the same valid and invalid inputs through all four libraries.
+runs the same valid and invalid inputs through all five libraries (TypeBox both
+through `Value` and through a `Compile`d validator).
 
 Effect has two subpaths with the same exports: `@xtandard/lib/filters/effect` is
 built on effect 3 and `@xtandard/lib/filters/effect/v4` on effect 4 (whose Schema
 API changed shape). Import the one that matches the `effect` major you have
 installed; the peer range covers both.
 
+TypeBox schemas are plain JSON Schema values for the `typebox` 1.x package (not
+the legacy `@sinclair/typebox` 0.x). Check them with `Value.Check` / `Value.Parse`
+from `typebox/value`, or compile once with `Compile` from `typebox/compile`. The
+`timeZone` and `anchor`/`end` checks are `Type.Refine` refinements, which only
+TypeBox's own `Value` and `Compile` run: a generic JSON Schema validator (Ajv, …)
+sees plain strings there. `FilterNodeSchema` is a `Type.Cyclic` wrapped in
+`Type.Unsafe<FilterNode>` so its `Static` type is exactly `FilterNode`.
+
 `anchor`/`end` are wall-clock times, read in the preset's `timeZone`, not
 instants: `Z`-suffixed strings such as `"2026-02-01T00:00:00Z"` are rejected,
 while a numeric offset (`+02:00`) is accepted and ignored, as
 `Temporal.PlainDateTime.from` reads it. A date-only `"2026-02-01"` is a valid
 `PlainDateTime` (midnight) and passes every library; valibot also normalizes it
-to `"2026-02-01T00:00:00"`, while Zod, ArkType and Effect return it unchanged.
+to `"2026-02-01T00:00:00"`, while Zod, ArkType, Effect and TypeBox return it
+unchanged.
 
 ```ts
 // pick one — the parsed result is the same `ColumnFilter[]` either way
@@ -237,6 +249,11 @@ const filters = FiltersRequestSchema.assert(await req.json());
 import { Schema } from "effect";
 import { FiltersRequestSchema } from "@xtandard/lib/filters/effect";
 const filters = Schema.decodeUnknownSync(FiltersRequestSchema)(await req.json());
+
+// TypeBox (throws on invalid; or `Compile(FiltersRequestSchema).Parse(…)` from "typebox/compile")
+import { Value } from "typebox/value";
+import { FiltersRequestSchema } from "@xtandard/lib/filters/typebox";
+const filters = Value.Parse(FiltersRequestSchema, await req.json());
 ```
 
 Then hand the result to any adapter's `buildWhere({ spec, filters, resolveDate })`.
@@ -250,7 +267,7 @@ the exported operator vocab so it can't drift from the model:
 `TEXT_SCALAR_OPERATORS`, `NUMBER_SCALAR_OPERATORS`, `EQUALITY_OPERATORS`,
 `RANGE_OPERATORS`, `SET_OPERATORS`, `ARRAY_COL_OPERATORS`, `UNARY_OPERATORS`,
 `DATE_PRESET_OPERATORS` (all exported from `@xtandard/lib/filters`; the date
-units are the `DateUnit` type). The four shipped schemas
+units are the `DateUnit` type). The five shipped schemas
 (`src/filters/schemas*.ts`) are worked examples to copy from — each is a
 two-level union (outer `kind`, inner `operator` shape). For IANA /
 `Temporal.PlainDateTime` parity, `@xtandard/lib/valibot` exports `isValidTimeZone`
@@ -1764,13 +1781,13 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
 - **Pagination re-exports:** `parsePaginationParams`, `fromRelayArgs`,
   `toRelayConnection`, `toRestEnvelope`, `infinitePaginationOptions` (+ types).
 
-### `@xtandard/lib/filters/{valibot,zod,arktype,effect}` (each + `@js-temporal/polyfill`)
+### `@xtandard/lib/filters/{valibot,zod,arktype,effect,typebox}` (each + `@js-temporal/polyfill`)
 
-The four ready-made schema subpaths export the **same names**: `FieldFilterSchema`,
+The five ready-made schema subpaths export the **same names**: `FieldFilterSchema`,
 `TextFilterSchema`, `NumberFilterSchema`, `EnumFilterSchema`, `BooleanFilterSchema`,
 `DateFilterSchema`, `DatePresetSchema`, `DateWithinSchema`, `ArrayFilterSchema`, `ColumnFilterSchema`,
 `FiltersRequestSchema`, `FilterNodeSchema`, `SortItemSchema`, `SortSchema`. Peer is
-the matching validator (`valibot` / `zod` / `arktype` / `effect`). For effect 4,
+the matching validator (`valibot` / `zod` / `arktype` / `effect` / `typebox` 1.x). For effect 4,
 `@xtandard/lib/filters/effect/v4` exports the same names (`/effect` stays on
 effect 3). A `*.test-d.ts` asserts each schema's inferred output equals the model
 type.

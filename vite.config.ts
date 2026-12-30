@@ -93,6 +93,7 @@ export default defineConfig({
       "src/entry-filters-valibot.ts",
       "src/entry-filters-zod.ts",
       "src/entry-filters-arktype.ts",
+      "src/entry-filters-typebox.ts",
       "src/entry-filters-effect.ts",
       "src/entry-filters-effect-v4.ts",
       "src/entry-filters-drizzle.ts",

@@ -4,6 +4,9 @@ import type { z } from "zod";
 import { Schema } from "effect";
 import { Schema as Schema4 } from "effect-v4";
 import { type } from "arktype";
+import type { TSchema } from "typebox";
+import { Value } from "typebox/value";
+import { Compile } from "typebox/compile";
 
 import type { ColumnFilter } from "../src/filters/types.ts";
 import { isWithinFilterDepth, MAX_FILTER_DEPTH } from "../src/filters/index.ts";
@@ -12,8 +15,10 @@ import * as zod from "../src/filters/schemas-zod.ts";
 import * as ark from "../src/filters/schemas-arktype.ts";
 import * as effect from "../src/filters/schemas-effect.ts";
 import * as effect4 from "../src/filters/schemas-effect-v4.ts";
+import * as typebox from "../src/filters/schemas-typebox.ts";
 
-// The ready-made schema subpaths (effect 3 and effect 4 both) export the same 13 names; every one of
+// The ready-made schema subpaths (effect 3 and effect 4 both; TypeBox both through `Value` and
+// a `Compile`d validator) export the same 13 names; every one of
 // them is exercised against every library below. Invalid inputs go through
 // each library's NON-throwing check (`safeParse` / `is` / `instanceof
 // type.errors`), so a schema that crashes (e.g. a `TypeError` from a bad
@@ -31,7 +36,18 @@ type AnyEffectSchema = Schema.Schema<unknown, unknown, never>;
 type AnyEffect4Schema = Schema4.Codec<unknown, unknown>;
 type AnyArkType = (input: unknown) => unknown;
 
-const libs: Record<"valibot" | "zod" | "effect" | "effect4" | "arktype", Lib> = {
+const typeboxSchema = (name: SchemaName) => typebox[name] as TSchema;
+const compiled = new Map<SchemaName, ReturnType<typeof Compile<TSchema>>>();
+const typeboxCompiled = (name: SchemaName) => {
+  let validator = compiled.get(name);
+  if (!validator) compiled.set(name, (validator = Compile(typeboxSchema(name))));
+  return validator;
+};
+
+const libs: Record<
+  "valibot" | "zod" | "effect" | "effect4" | "arktype" | "typebox" | "typeboxCompiled",
+  Lib
+> = {
   valibot: {
     parse: (name, input) => v.parse(valibot[name] as v.GenericSchema, input),
     accepts: (name, input) => v.safeParse(valibot[name] as v.GenericSchema, input).success,
@@ -55,6 +71,14 @@ const libs: Record<"valibot" | "zod" | "effect" | "effect4" | "arktype", Lib> = 
       return out;
     },
     accepts: (name, input) => !((ark[name] as unknown as AnyArkType)(input) instanceof type.errors),
+  },
+  typebox: {
+    parse: (name, input) => Value.Parse(typeboxSchema(name), input),
+    accepts: (name, input) => Value.Check(typeboxSchema(name), input),
+  },
+  typeboxCompiled: {
+    parse: (name, input) => typeboxCompiled(name).Parse(input),
+    accepts: (name, input) => typeboxCompiled(name).Check(input),
   },
 };
 
@@ -254,6 +278,11 @@ const fixtures: Record<SchemaName, { valid: unknown[]; invalid: unknown[] }> = {
       { type: "not" },
       { type: "xor", nodes: [] },
       leaf("name", { kind: "text", operator: "lt", value: "a" }),
+      // a refinement (IANA time zone) failing inside the recursive tree
+      {
+        type: "and",
+        nodes: [openLeaf, leaf("createdAt", { ...preset, timeZone: "Mars/Olympus" })],
+      },
       // an invalid leaf three levels down
       {
         type: "or",
@@ -318,6 +347,7 @@ test("every library exports exactly the same schema names", () => {
   expect(names(effect)).toEqual(names(valibot));
   expect(names(effect4)).toEqual(names(valibot));
   expect(names(ark)).toEqual(names(valibot));
+  expect(names(typebox)).toEqual(names(valibot));
 });
 
 describe("FilterNodeSchema refuses a hostile depth before recursing", () => {

@@ -668,7 +668,7 @@ Bun.serve({ routes: { "/api/products": { GET: listProducts } } });
 ## Where next
 
 - [Filters overview](@BASE@/filters/): every kind and operator, `and`/`or`/`not` trees with
-  `buildFilterNode`, and the Zod, ArkType and Effect schemas.
+  `buildFilterNode`, and the Zod, ArkType, Effect and TypeBox schemas.
 - [Sorting, URLs & UI](@BASE@/filters/ui/): the compact codec in detail, and `ResourceMetadata`, which
   lets the backend describe its filterable fields so the UI can build itself.
 - [Serving & cursors](@BASE@/pagination/serving/): cursor codecs (signed or encrypted tokens), GraphQL

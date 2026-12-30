@@ -16,7 +16,7 @@ Four sibling entries ship small, ready-made schemas for the validator you alread
 Every entry also exports `isValidTimeZone`, `asTimeZone` and the `TimeZone` type. All peers are optional; install only the row you use. The valibot entry needs `@js-temporal/polyfill` too, because its Temporal schemas import it.
 
 :::tip[Looking for filter schemas?]
-The schemas for the filter model (`FiltersRequestSchema`, `FilterNodeSchema`, `SortSchema`, …) live at `@xtandard/lib/filters/{valibot,zod,arktype,effect}` (and `@xtandard/lib/filters/effect/v4` for effect 4). See [Filters → Validation](@BASE@/filters/#validation--ready-made-schemas-or-bring-your-own).
+The schemas for the filter model (`FiltersRequestSchema`, `FilterNodeSchema`, `SortSchema`, …) live at `@xtandard/lib/filters/{valibot,zod,arktype,effect,typebox}` (and `@xtandard/lib/filters/effect/v4` for effect 4). See [Filters → Validation](@BASE@/filters/#validation--ready-made-schemas-or-bring-your-own).
 :::
 
 ## The `TimeZone` brand
