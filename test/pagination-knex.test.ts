@@ -126,3 +126,50 @@ describe("applyKeysetToKnex", () => {
     ]);
   });
 });
+
+describe('applyKeysetToKnex compare: "row"', () => {
+  const keyset = createKeysetSpec({
+    sort: [
+      { key: "createdAt", order: "desc" },
+      { key: "id", order: "desc" },
+    ],
+  });
+  const columns = { createdAt: "created_at", id: "id" };
+
+  test("one row comparison with ? placeholders", () => {
+    const query = new FakeKnexQuery();
+    applyKeysetToKnex(query, keyset.where({ createdAt: "2024-01-01", id: 42 }), keyset.orderBy(), {
+      columns,
+      compare: "row",
+      notNull: ["createdAt", "id"],
+    });
+
+    expect(query.calls).toEqual([
+      { method: "whereRaw", sql: "(created_at, id) < (?, ?)", bindings: ["2024-01-01", 42] },
+      { method: "orderByRaw", sql: "created_at DESC, id DESC" },
+    ]);
+  });
+
+  test("refuses before touching the query: undeclared key (first page too), mixed directions", () => {
+    const query = new FakeKnexQuery();
+    expect(() =>
+      applyKeysetToKnex(query, null, keyset.orderBy(), {
+        columns,
+        compare: "row",
+        notNull: ["id"],
+      }),
+    ).toThrow(
+      'applyKeysetToKnex: compare: "row" needs columns that are never NULL, but "createdAt"',
+    );
+
+    const mixed = createKeysetSpec({ sort: [{ key: "createdAt", order: "desc" }, { key: "id" }] });
+    expect(() =>
+      applyKeysetToKnex(query, mixed.where({ createdAt: "x", id: 1 }), mixed.orderBy(), {
+        columns,
+        compare: "row",
+        notNull: ["createdAt", "id"],
+      }),
+    ).toThrow(/applyKeysetToKnex: .*mixed asc\/desc/);
+    expect(query.calls).toEqual([]);
+  });
+});

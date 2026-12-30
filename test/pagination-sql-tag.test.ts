@@ -65,6 +65,56 @@ describe("toSqlTagKeyset (recording tag)", () => {
   });
 });
 
+describe('toSqlTagKeyset compare: "row" (recording tag)', () => {
+  const keyset = createKeysetSpec({
+    sort: [
+      { key: "createdAt", order: "desc" },
+      { key: "id", order: "desc" },
+    ],
+  });
+
+  test("renders (a, b) < (?, ?) with every value bound", () => {
+    const { sql, render } = fakeSqlTag();
+    const posts = toSqlTagKeyset(
+      sql,
+      { createdAt: "posts.created_at", id: "id" },
+      { compare: "row", notNull: ["createdAt", "id"] },
+    );
+
+    expect(render(posts.where(keyset.where({ createdAt: "2024-01-01", id: 42 })))).toEqual({
+      sql: '(("posts"."created_at", "id") < (?, ?))',
+      bindings: ["2024-01-01", 42],
+    });
+    expect(render(posts.where(keyset.where({ createdAt: "x", id: 1 }, "backward"))).sql).toBe(
+      '(("posts"."created_at", "id") > (?, ?))',
+    );
+    expect(render(posts.orderBy(keyset.orderBy())).sql).toBe(
+      '"posts"."created_at" DESC, "id" DESC',
+    );
+  });
+
+  test("refuses an undeclared fragment target and mixed directions", () => {
+    const { sql } = fakeSqlTag();
+    const people = toSqlTagKeyset(
+      sql,
+      { name: sql`upper(${sql("name")})`, id: "id" },
+      { compare: "row", notNull: ["id"] },
+    );
+    const spec = createKeysetSpec({ sort: [{ key: "name" }, { key: "id" }] });
+    expect(() => people.where(spec.where({ name: "ADA", id: 7 }))).toThrow(
+      'toSqlTagKeyset: compare: "row" needs columns that are never NULL, but "name" has no nullability information',
+    );
+
+    const mixed = createKeysetSpec({ sort: [{ key: "name", order: "desc" }, { key: "id" }] });
+    const both = toSqlTagKeyset(
+      sql,
+      { name: "name", id: "id" },
+      { compare: "row", notNull: ["name", "id"] },
+    );
+    expect(() => both.orderBy(mixed.orderBy())).toThrow(/mixed asc\/desc/);
+  });
+});
+
 describe("toSqlTagKeyset + createPaginator on a real Postgres (postgres.js + PGlite)", () => {
   let pg: Awaited<ReturnType<typeof startPglite>>;
   type Post = { id: number; created_at: Date };

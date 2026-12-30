@@ -57,16 +57,22 @@ export type {
   RestEnvelope,
 } from "./pagination-output.ts";
 export {
+  assertKeysetRowOrder,
   assertSqlIdentifier,
   createKeysetSpec,
   generateSubArrays,
   keysetSqlExpression,
   toKeysetOrderBySql,
+  toKeysetRowComparison,
   toKeysetWhereSql,
 } from "./keyset.ts";
 export type {
   CreateKeysetSpecOptions,
+  KeysetCompare,
   KeysetCompareOp,
+  KeysetCompareOptions,
+  KeysetNullability,
+  KeysetRowComparison,
   KeysetOrder,
   KeysetPredicate,
   KeysetSortColumn,
@@ -77,5 +83,7 @@ export type {
   KeysetSqlFragment,
   KeysetWhere,
   KeysetWhereClause,
+  ToKeysetRowComparisonOptions,
   ToKeysetSqlOptions,
+  ToKeysetWhereSqlOptions,
 } from "./keyset.ts";

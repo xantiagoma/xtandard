@@ -476,6 +476,10 @@ That `OR` of growing prefixes is built by `generateSubArrays` (also exported, fo
 your own adapter): `generateSubArrays(["createdAt", "id"])` returns
 `[["createdAt"], ["createdAt", "id"]]`, one branch per prefix.
 
+With `{ compare: "row", notNull: ["createdAt", "id"] }` as the third argument it emits the
+row form from the top of this section instead, `(created_at, id) > ($1, $2)` — see
+[Row comparison](#row-comparison--compare-row).
+
 #### Knex raw bindings
 
 [Knex `whereRaw`](https://knexjs.org/guide/raw.html) accepts SQL plus
@@ -534,6 +538,139 @@ pre-rendering `$1` strings. Until those adapters exist, prefer their native
 builder examples below. The core raw helper is best for drivers and APIs that
 already accept `(sql, params)` directly: `pg`, `mysql2`, `better-sqlite3`,
 Knex, and carefully-used Prisma raw queries.
+
+### Row comparison — `compare: "row"`
+
+By default every SQL keyset helper writes the seek as an `OR` of growing prefixes:
+
+```sql
+(published_at < $1) OR (published_at = $2 AND id < $3)
+```
+
+When every sort column goes the same way and none can be `NULL`, the same rows are
+selected by **one row-value comparison**:
+
+```sql
+(published_at, id) < ($1, $2)
+```
+
+PostgreSQL compares row values lexicographically and can use the whole condition as the
+start of **one range** on a btree index on `(published_at, id)`; with the `OR` it usually
+cannot. Ask for it with `compare: "row"`:
+
+```ts
+import { toDrizzleKeyset } from "@xtandard/lib/pagination/drizzle";
+
+const keyset = createKeysetSpec({
+  sort: [
+    { key: "publishedAt", order: "desc" },
+    { key: "id", order: "desc" },
+  ],
+});
+const seek = toDrizzleKeyset({ publishedAt: space.publishedAt, id: space.id }, { compare: "row" });
+
+seek.where(keyset.where(cursor, direction)); // ("space"."published_at", "space"."id") < ($1, $2)
+seek.orderBy(keyset.orderBy(direction)); // unchanged: published_at desc, id desc
+```
+
+**It refuses rather than changing the meaning.** A row comparison has a single operator,
+and a `NULL` sort key makes the seek `NULL` (the row is silently skipped), so the row form is
+only offered over keys known or declared non-null. Otherwise `compare: "row"` throws an
+`Error` naming the reason and the key, and never falls back to the `OR` on its own:
+
+- **mixed directions** (`publishedAt desc, id asc`) — `… "id" sorts the other way from
+"publishedAt" (mixed asc/desc). Use compare: "or" for mixed directions.`
+- **a key that may be `NULL`** — `… "publishedAt" is a nullable column. Add "publishedAt"
+to notNull if this query never yields NULL there …`, or, for an SQL expression or a
+  column-name string, `… "x" has no nullability information …`
+- **a hand-written `KeysetWhere`** that is not the shape `createKeysetSpec().where()` builds.
+
+`orderBy` runs the same checks in row mode, so a wrong setup fails on the first page, not
+only once a cursor exists; `createDrizzleKeyset` knows its sort up front and throws when
+it is created. The default, `compare: "or"`, is the existing output byte for byte.
+
+**Nullability: `notNull`.** Each adapter takes `{ compare, notNull }`; `notNull` lists the
+logical keys you guarantee are never `NULL` in this query (typed to the column map's keys):
+
+| Adapter                                   | Knows nullability?                   | Declare in `notNull`                |
+| ----------------------------------------- | ------------------------------------ | ----------------------------------- |
+| `toDrizzleKeyset(columns, opts)`          | Drizzle columns: `.notNull()` counts | nullable columns, `sql` expressions |
+| `createDrizzleKeyset({ …, compare })`     | yes (columns only)                   | nullable columns                    |
+| `toKyselyKeyset(columns, opts)`           | no (strings, `sql` builders)         | every key                           |
+| `toSqlTagKeyset(sql, columns, opts)`      | no (strings, fragments)              | every key                           |
+| `applyKeysetToKnex(q, w, o, { columns })` | no                                   | every key                           |
+| `toKeysetWhereSql` / `toKeysetOrderBySql` | no (`keysetSqlExpression` included)  | every key                           |
+
+Listing a nullable column is how you say "this query filters it `IS NOT NULL`" (drafts
+without `published_at`, say). Declaring a column that does hold `NULL`s is on you: the row
+form then skips those rows, as the `OR` form would.
+
+```ts
+toKyselyKeyset(
+  { publishedAt: "spaces.published_at", id: "spaces.id" },
+  { compare: "row", notNull: ["publishedAt", "id"] },
+);
+toSqlTagKeyset(
+  sql,
+  { publishedAt: "published_at", id: "id" },
+  { compare: "row", notNull: ["publishedAt", "id"] },
+);
+applyKeysetToKnex(q, keyset.where(cursor, direction), keyset.orderBy(direction), {
+  columns: { publishedAt: "published_at", id: "id" },
+  compare: "row",
+  notNull: ["publishedAt", "id"],
+}); // whereRaw("(published_at, id) < (?, ?)", [...])
+createDrizzleKeyset({
+  sort: [
+    { key: "publishedAt", order: "desc" },
+    { key: "id", order: "desc" },
+  ],
+  columns: { publishedAt: spaces.publishedAt, id: spaces.id },
+  compare: "row",
+});
+```
+
+`toKeysetRowComparison(where, { notNull, nullability })` is the building block (it returns
+`{ keys, op, values }`, values from the longest branch) and `assertKeysetRowOrder(order, …)`
+the order check, both exported for writing your own adapter.
+
+**Per database.** The SQL is standard, but whether the index uses it differs:
+
+- **PostgreSQL** — row values compare lexicographically, and a btree index on `(a, b)` serves
+  `(a, b) < ($1, $2)` as one range (`Index Cond: (ROW(a, b) < ROW($1, $2))` in `EXPLAIN`; the
+  test suite checks this on a real Postgres). Sort and index in the same order (or the index
+  scanned backward) to get it.
+- **SQLite** — row values exist since 3.15.0 (2016). SQLite's own docs use
+  `(lastname, firstname) > (?1, ?2)` for scrolling windows; on 3.54, `EXPLAIN QUERY PLAN`
+  shows `SEARCH … USING INDEX … ((t,id)<(?,?))` for the row form and a full `SCAN` of the same
+  index for the `OR`.
+- **MySQL** — row constructors are supported, but the manual's
+  [row constructor optimization](https://dev.mysql.com/doc/refman/8.4/en/row-constructor-optimization.html)
+  notes the optimizer may use only part of the index and suggests the expanded `AND`/`OR`
+  form for full index use; inequality row comparisons on a composite key have been reported
+  to fall back to an index scan ([bug #111952](https://bugs.mysql.com/bug.php?id=111952)).
+  Keep the default `OR` on MySQL unless `EXPLAIN` on your version shows a range scan.
+
+**Adapters without it.** `@xtandard/lib/pagination/drizzle-rqb` emits plain RQB objects
+(no `drizzle-orm` import, no row values), and the Prisma, Mongo, Elasticsearch and
+PostgREST keysets target APIs with no row-value syntax: they keep the `OR` and take no
+`compare` option. On drizzle v1's RQB v2 the `RAW` escape can carry the row form, built by
+`toDrizzleKeyset` over the columns RQB hands you; this repo's tests run drizzle 0.45 (no RQB
+v2), so that combination is untested here — declare `notNull` explicitly and check the SQL:
+
+```ts
+await db.query.spaces.findMany({
+  where: {
+    RAW: (t) =>
+      toDrizzleKeyset(
+        { publishedAt: t.publishedAt, id: t.id },
+        { compare: "row", notNull: ["publishedAt", "id"] },
+      ).where(keyset.where(cursor, direction))!, // first page: leave `where` out instead
+  },
+  orderBy: { publishedAt: "desc", id: "desc" },
+  limit,
+});
+```
 
 ### Drizzle ORM
 
@@ -1779,6 +1916,9 @@ receives `CursorWindow<TCursor>` with the right shape.
 - **Deep OFFSET** degrades on large tables — expose cursor pagination for
   feeds; keep offset for shallow admin pages.
 - **One-row lookahead** avoids an extra round-trip per page vs `COUNT` + `SELECT`.
+- **Row comparison** (`compare: "row"`) turns the keyset seek into one index range on
+  PostgreSQL/SQLite when all sort columns share a direction and none is `NULL` — see
+  [Row comparison](#row-comparison--compare-row).
 - **`pages()` / `items()`** fetch lazily — one query per loop iteration; safe
   to break early.
 
@@ -2000,7 +2140,9 @@ Executable specs live in:
 | `infinitePaginationOptions(paginator, options?)`    | → TanStack `useInfiniteQuery` config fragment (cursor paginator required)                    |
 | `createKeysetSpec(options)`                         | Portable keyset `where()` / `orderBy()` AST for ORM adapters                                 |
 | `toKeysetWhereSql(where, columns, options?)`        | Render keyset `WHERE` as parameterized SQL + params                                          |
-| `toKeysetOrderBySql(order, columns)`                | Render keyset `ORDER BY` from validated column identifiers                                   |
+| `toKeysetOrderBySql(order, columns, options?)`      | Render keyset `ORDER BY` from validated column identifiers (row mode: checks the order)      |
+| `toKeysetRowComparison(where, options?)`            | Keyset `WHERE` → `{ keys, op, values }` for `(a, b) > ($1, $2)`; throws when not equivalent  |
+| `assertKeysetRowOrder(order, options?)`             | Throw unless an order can use `compare: "row"` (one direction, no possibly-NULL key)         |
 | `assertSqlIdentifier(identifier)`                   | Validate unquoted SQL identifiers used by raw SQL helpers                                    |
 
 Key types: `PaginationInput`, `Paginated<T>`, `PageInfo`, `OffsetWindow`,
@@ -2009,7 +2151,8 @@ Key types: `PaginationInput`, `Paginated<T>`, `PageInfo`, `OffsetWindow`,
 `CursorCodecMaybeAsync<T>`, `RelayArgs`, `RelayConnection<T>`,
 `RestEnvelope<T>`, `InfinitePaginationOptions<T>`,
 `ParsePaginationParamsOptions`, `PaginationParamsSource`, `KeysetSpec`,
-`KeysetWhere`, `KeysetSortKey`, `KeysetSqlFragment`, `ToKeysetSqlOptions`.
+`KeysetWhere`, `KeysetSortKey`, `KeysetSqlFragment`, `ToKeysetSqlOptions`,
+`KeysetCompare`, `KeysetCompareOptions`, `KeysetRowComparison`.
 
 ---
 
@@ -2048,6 +2191,11 @@ Query adapter.
 params are untrusted and often partial — silent defaults are safer than 400s
 for missing/malformed page numbers. Cursor decode errors happen later in
 `paginate` where you control the response.
+
+**Should I turn on `compare: "row"`?** On PostgreSQL (or SQLite), when the sort is one
+direction over non-null columns backed by a composite index, yes: same pages, one index
+range. With mixed directions or nullable sort keys it throws instead of answering
+differently; on MySQL keep the default `OR` unless `EXPLAIN` says otherwise.
 
 **Can I paginate with only `fetchCursor`?** Yes for cursor requests. Page/
 offset requests still need `fetchOffset`.
