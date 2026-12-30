@@ -6,6 +6,8 @@ import {
   runCompileFilterNode,
   runCompileFilters,
   type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
   sqlTextOp,
 } from "./compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
@@ -641,6 +643,8 @@ export function buildFilterPredicate<
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ predicate: FilterPredicate<Row> }, M, L>;
@@ -649,6 +653,8 @@ export function buildFilterPredicate<Row = any, L extends FilterLimits | undefin
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ predicate: FilterPredicate<Row> }, "drop", L>;
@@ -657,6 +663,8 @@ export function buildFilterPredicate<Row = any>(
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): { predicate: FilterPredicate<Row> };
@@ -665,6 +673,8 @@ export function buildFilterPredicate<Row = any>(
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -674,6 +684,8 @@ export function buildFilterPredicate<Row = any>(
     ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -713,6 +725,8 @@ export function buildFilterNodePredicate<
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ predicate: FilterPredicate<Row> }, M, L>;
@@ -721,6 +735,8 @@ export function buildFilterNodePredicate<Row = any, L extends FilterLimits | und
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ predicate: FilterPredicate<Row> }, "drop", L>;
@@ -729,6 +745,8 @@ export function buildFilterNodePredicate<Row = any>(
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): { predicate: FilterPredicate<Row> };
@@ -737,6 +755,8 @@ export function buildFilterNodePredicate<Row = any>(
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -746,6 +766,8 @@ export function buildFilterNodePredicate<Row = any>(
     ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -779,6 +801,8 @@ export function applyFiltersToArray<Row>(
     spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   },
 ): Row[] {

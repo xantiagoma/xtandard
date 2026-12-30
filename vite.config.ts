@@ -41,6 +41,7 @@ export default defineConfig({
             "test/filters-sql-tag.test.ts",
             "test/filters-strict.test.ts",
             "test/filters-condition-field.test.ts",
+            "test/filters-within.test.ts",
             "test/filters-postgrest.test.ts",
             "test/filters-search-live.test.ts",
             "test/intercept-http.test.ts",

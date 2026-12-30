@@ -66,6 +66,15 @@ const preset = {
   anchor: "2026-02-01T00:00:00",
 } as const;
 
+const lastWeek = {
+  kind: "date",
+  operator: "within",
+  last: 7,
+  unit: "day",
+  timeZone: "America/Bogota",
+} as const;
+const thisMonth = { kind: "date", operator: "within", this: "month", timeZone: "UTC" } as const;
+
 const leaf = (field: string, filter: unknown) => ({ type: "column", field, filter });
 const openLeaf = leaf("status", { kind: "enum", operator: "eq", value: "open" });
 
@@ -150,9 +159,27 @@ const fixtures: Record<SchemaName, { valid: unknown[]; invalid: unknown[] }> = {
       { ...preset, operator: "eq" },
     ],
   },
+  DateWithinSchema: {
+    valid: [lastWeek, thisMonth, { ...thisMonth, this: "week", weekStartsOn: 1 }],
+    invalid: [
+      { ...lastWeek, last: 0 },
+      { ...lastWeek, last: 1.5 },
+      { ...lastWeek, last: "7" },
+      { ...lastWeek, unit: "fortnight" },
+      { ...lastWeek, timeZone: "Mars/Olympus" },
+      { kind: "date", operator: "within", unit: "day", timeZone: "UTC" }, // neither last nor this
+      { ...thisMonth, this: "fortnight" },
+      { ...thisMonth, weekStartsOn: 7 },
+      { ...thisMonth, operator: "is" },
+    ],
+  },
   DateFilterSchema: {
-    valid: [preset, { kind: "date", operator: "isNull" }],
-    invalid: [{ kind: "date", operator: "eq", value: "2026-02-01" }, { kind: "date" }],
+    valid: [preset, lastWeek, thisMonth, { kind: "date", operator: "isNull" }],
+    invalid: [
+      { kind: "date", operator: "eq", value: "2026-02-01" },
+      { kind: "date" },
+      { ...lastWeek, last: -1 },
+    ],
   },
   ArrayFilterSchema: {
     valid: [

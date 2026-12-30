@@ -204,9 +204,43 @@ export const DatePresetSchema = struct({
   weekStartsOn: Schema.optional(Schema.Number.pipe(Schema.int(), Schema.between(0, 6))),
 });
 
+const WeekStartsOn = Schema.optional(Schema.Number.pipe(Schema.int(), Schema.between(0, 6)));
+const DateWithinLast = struct({
+  kind: Schema.Literal("date"),
+  operator: Schema.Literal("within"),
+  last: Schema.Number.pipe(Schema.int(), Schema.greaterThanOrEqualTo(1)),
+  unit: lit(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+const DateWithinThis = struct({
+  kind: Schema.Literal("date"),
+  operator: Schema.Literal("within"),
+  this: lit(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import { Schema } from "effect";
+ * import { DateWithinSchema } from "@xtandard/lib/filters/effect";
+ *
+ * Schema.is(DateWithinSchema)({ kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" }); // → true
+ * Schema.is(DateWithinSchema)({ kind: "date", operator: "within", last: 0, unit: "day", timeZone: "UTC" }); // → false
+ * ```
+ */
+export const DateWithinSchema = Schema.Union(DateWithinLast, DateWithinThis);
+
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -222,6 +256,8 @@ export const DatePresetSchema = struct({
  */
 export const DateFilterSchema = Schema.Union(
   DatePresetSchema,
+  DateWithinLast,
+  DateWithinThis,
   struct({ kind: Schema.Literal("date"), operator: lit(UNARY_OPERATORS) }),
 );
 

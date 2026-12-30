@@ -12,6 +12,9 @@ export {
   escapeLike,
   sqlTextOp,
   type DateFilterResolver,
+  type DatePeriodResolver,
+  type DateResolveOptions,
+  type FilterClock,
   type SqlDialect,
 } from "./compile.ts";
 export { FilterLimitError, isWithinFilterDepth, MAX_FILTER_DEPTH } from "./strict.ts";

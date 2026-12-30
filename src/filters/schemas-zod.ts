@@ -184,9 +184,42 @@ export const DatePresetSchema = z.object({
   weekStartsOn: z.number().int().min(0).max(6).optional(),
 });
 
+const WeekStartsOn = z.number().int().min(0).max(6).optional();
+const DateWithinLast = z.object({
+  kind: z.literal("date"),
+  operator: z.literal("within"),
+  last: z.number().int().min(1),
+  unit: z.enum(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+const DateWithinThis = z.object({
+  kind: z.literal("date"),
+  operator: z.literal("within"),
+  this: z.enum(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import { DateWithinSchema } from "@xtandard/lib/filters/zod";
+ *
+ * DateWithinSchema.safeParse({ kind: "date", operator: "within", this: "month", timeZone: "UTC" }).success; // → true
+ * DateWithinSchema.safeParse({ kind: "date", operator: "within", last: 1.5, unit: "day", timeZone: "UTC" }).success; // → false
+ * ```
+ */
+export const DateWithinSchema = z.union([DateWithinLast, DateWithinThis]);
+
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -201,6 +234,8 @@ export const DatePresetSchema = z.object({
  */
 export const DateFilterSchema = z.union([
   DatePresetSchema,
+  DateWithinLast,
+  DateWithinThis,
   z.object({ kind: z.literal("date"), operator: z.enum(UNARY_OPERATORS) }),
 ]);
 

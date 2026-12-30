@@ -4,6 +4,8 @@ import {
   runCompileFilterNode,
   runCompileFilters,
   type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
   type SqlDialect,
   sqlTextOp,
 } from "./compile.ts";
@@ -396,6 +398,8 @@ export function buildWhere<M extends UnknownMode, L extends FilterLimits | undef
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, M, L>;
@@ -404,6 +408,8 @@ export function buildWhere<L extends FilterLimits | undefined>(
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, "drop", L>;
@@ -412,6 +418,8 @@ export function buildWhere(
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: RawBuilder<SqlBool> | undefined };
@@ -420,6 +428,8 @@ export function buildWhere(
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -429,6 +439,8 @@ export function buildWhere(
     ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -466,6 +478,8 @@ export function buildFilterNode<
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, M, L>;
@@ -474,6 +488,8 @@ export function buildFilterNode<L extends FilterLimits | undefined>(
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, "drop", L>;
@@ -482,6 +498,8 @@ export function buildFilterNode(
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: RawBuilder<SqlBool> | undefined };
@@ -490,6 +508,8 @@ export function buildFilterNode(
     spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -499,6 +519,8 @@ export function buildFilterNode(
     ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({

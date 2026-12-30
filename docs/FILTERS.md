@@ -120,6 +120,7 @@ Which operators each kind accepts:
 | `ARRAY_COL_OPERATORS`                | `arrayContains` `arrayContained` `arrayOverlaps`          |
 | `UNARY_OPERATORS`                    | `isNull` `isNotNull`                                      |
 | `DATE_PRESET_OPERATORS`              | `is` `before` `after` `between`                           |
+| `DATE_PERIOD_OPERATORS`              | `within` (a period relative to now)                       |
 | `TEXT_OPERATORS` … `ARRAY_OPERATORS` | everything one kind accepts (= `OPERATORS_BY_KIND[kind]`) |
 
 ```ts
@@ -198,7 +199,7 @@ optional subpaths; import the one you already use:
 Each subpath exports the **same names** — `FieldFilterSchema`,
 `ColumnFilterSchema`, `FiltersRequestSchema` (the flat AND list),
 `FilterNodeSchema` (the recursive and/or/not tree), `SortSchema` / `SortItemSchema`,
-`DatePresetSchema`, and the per-kind variant schemas (`TextFilterSchema`, …).
+`DatePresetSchema`, `DateWithinSchema`, and the per-kind variant schemas (`TextFilterSchema`, …).
 Every one validates `timeZone` as a real IANA id and `anchor`/`end` as
 `Temporal.PlainDateTime` strings, and a `*.test-d.ts` asserts each schema's
 inferred output **equals** the model type — so they can't drift. A runtime test
@@ -279,6 +280,96 @@ demi.casa, both come from `@demi.casa/time`: `resolveDateFilter` /
 > always rendered as **half-open `>= start AND < end`** — never SQL `BETWEEN`,
 > whose inclusive upper bound double-counts the boundary
 > ([PG: Don't Do This](https://wiki.postgresql.org/wiki/Don't_Do_This)).
+
+### Periods that move: `within`
+
+A preset is a period around a fixed `anchor`, so "the last 7 days" saved as a preset is
+always the same seven days. A **`within` period** is relative to the moment the filter is
+compiled, so a saved view stays current:
+
+```ts
+{ kind: "date", operator: "within", last: 7, unit: "day", timeZone: "America/Bogota" } // the last 7 days
+{ kind: "date", operator: "within", this: "month", timeZone: "America/Bogota" } // this month
+```
+
+`last` is a positive integer; give `last` + `unit` or `this`, not both; `weekStartsOn` is
+optional. The compiler resolves it at compile time with two more injected options. Every
+adapter's `buildWhere` / `buildFilterNode` (and `compileFilters`) takes them:
+
+- `resolvePeriod: ({ value, now }) => ({ start, end })` gets the period **as it is** and `now`.
+  Its result is rendered like a preset's, as `>= start AND < end`. A `within` filter without
+  it throws, like a preset without `resolveDate`.
+- `now`: the clock, a `Date` or a `() => Date`. The default is the current time. It is read
+  at most once per compile, so every period in one request sees the same instant. Pass it to
+  make results reproducible (tests, a report "as of").
+
+`resolveDate` keeps its 0.10 signature and still gets only presets. One function can serve
+both if it accepts either input. A resolver with Temporal for every unit (the test suite
+runs this exact code):
+
+```ts
+import { Temporal } from "@js-temporal/polyfill";
+import type { DatePeriodResolver, DateUnit } from "@xtandard/lib/filters";
+
+const AMOUNT = { quarter: ["months", 3], halfYear: ["months", 6] } as const;
+const amount = (unit: DateUnit, n: number) =>
+  unit in AMOUNT
+    ? { [AMOUNT[unit as keyof typeof AMOUNT][0]]: n * AMOUNT[unit as keyof typeof AMOUNT][1] }
+    : { [`${unit}s`]: n };
+
+/** The start of the `unit` that contains `z` (weekStartsOn: 0 = Sunday … 6, default 1). */
+function startOf(z: Temporal.ZonedDateTime, unit: DateUnit, weekStartsOn = 1) {
+  switch (unit) {
+    case "year":
+      return z.with({ month: 1, day: 1 }).startOfDay();
+    case "halfYear":
+      return z.with({ month: z.month <= 6 ? 1 : 7, day: 1 }).startOfDay();
+    case "quarter":
+      return z.with({ month: Math.floor((z.month - 1) / 3) * 3 + 1, day: 1 }).startOfDay();
+    case "month":
+      return z.with({ day: 1 }).startOfDay();
+    case "week":
+      return z.subtract({ days: ((z.dayOfWeek % 7) - weekStartsOn + 7) % 7 }).startOfDay();
+    default:
+      return z.round({ smallestUnit: unit, roundingMode: "floor" });
+  }
+}
+
+const resolvePeriod: DatePeriodResolver = ({ value, now }) => {
+  const here = Temporal.Instant.fromEpochMilliseconds(now.getTime()).toZonedDateTimeISO(
+    value.timeZone,
+  );
+  if ("last" in value) {
+    // the last N units up to now: [now - N units, now)
+    return {
+      start: new Date(here.subtract(amount(value.unit, value.last)).epochMilliseconds),
+      end: now,
+    };
+  }
+  // the current unit: [start of it, start of the next)
+  const start = startOf(here, value.this, value.weekStartsOn);
+
+  return {
+    start: new Date(start.epochMilliseconds),
+    end: new Date(start.add(amount(value.this, 1)).epochMilliseconds),
+  };
+};
+
+const { where } = buildWhere({ spec, filters, resolveDate, resolvePeriod, now: new Date() });
+```
+
+The rest of the library handles `within` like any other filter:
+
+- **Schemas:** every schema subpath has `DateWithinSchema`, and `DateFilterSchema` accepts
+  it.
+- **Strictness:** under `unknown: "report" | "refuse"`, a malformed period is `wrong_value`.
+- **URL codec:** operator `wi`, with `l` (last), `u` (unit) or `th` (this, a unit code). For
+  example `{ f: "created", o: "wi", l: 7, u: "d", tz: "UTC" }`.
+- **Describe:** `describePeriod` gives `"in the last 7 days"` and `"this month"`. Pass
+  `describePeriod` to `describeFieldFilter` to translate.
+- **TanStack bridge:** `dateColumn({ within: true })` takes `DatePeriodValue`s. A plain
+  `dateColumn()` keeps its 0.10 type and refuses periods.
+- **Condition fields:** a period arrives as `gte` / `lt` with the resolved `Date`s.
 
 ## The portable compiler
 
@@ -1174,6 +1265,8 @@ roughly equivalent verbose Rison was:
   // → [{ node }, null] or [null, problems]
   ```
 
+- A `within` period is `{ o: "wi", l, u, tz }` (the last `l` units) or
+  `{ o: "wi", th, tz }` (this unit). `ws` is optional in both.
 - The code tables are exported (`OPERATOR_CODE` / `operatorFromCode`,
   `UNIT_CODE` / `unitFromCode`) if you need to read or extend them.
 - **Interactive filter-builders**: by default `decodeNode`/`expandFilterNode`
@@ -1219,6 +1312,14 @@ describeColumnFilter({
   label: "Created",
   describeDate: (f) => formatPreset(f), // your DST-aware label
 }); // "Created Feb 2026"
+
+describeColumnFilter({
+  columnFilter: {
+    field: "createdAt",
+    filter: { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" },
+  },
+  label: "Created",
+}); // "Created in the last 7 days" (built in; pass `describePeriod` to translate)
 ```
 
 ## Resource metadata (backend-driven UIs)
@@ -1309,18 +1410,18 @@ productTable.kinds;
 // → { name: "text", category: "enum", priceCents: "number", inStock: "boolean", sku: "text" }
 ```
 
-| Builder             | Table value                                       | Model filter                                                  |
-| ------------------- | ------------------------------------------------- | ------------------------------------------------------------- |
-| `textColumn`        | `string`                                          | `text` `contains` (or `operator`)                             |
-| `numberColumn`      | `number` (or a numeric string)                    | `number` `eq` (or `operator`)                                 |
-| `numberRangeColumn` | `[min, max]`, either bound open                   | `between` / `gte` / `lte`                                     |
-| `selectColumn`      | one value                                         | `eq` on `enum` (or `kind: "text"`/`"number"`)                 |
-| `multiSelectColumn` | an array of values                                | `inArray` (or `notInArray`) on `enum`/`text`/`number`         |
-| `booleanColumn`     | `boolean`                                         | `boolean` `eq`                                                |
-| `dateColumn`        | a date preset without `kind` (`timeZone` default) | `date` preset (resolved later by your `resolveDate`)          |
-| `arrayColumn`       | an array of values                                | `arrayOverlaps` (has any), or `arrayContains` (has all)       |
-| `filterColumn`      | the filter minus `kind`: `{ operator, value }`…   | any operator of `kind` (for a column with an operator picker) |
-| `customColumn`      | yours                                             | your `toFilter` / `fromFilter`                                |
+| Builder             | Table value                                                                                   | Model filter                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `textColumn`        | `string`                                                                                      | `text` `contains` (or `operator`)                                            |
+| `numberColumn`      | `number` (or a numeric string)                                                                | `number` `eq` (or `operator`)                                                |
+| `numberRangeColumn` | `[min, max]`, either bound open                                                               | `between` / `gte` / `lte`                                                    |
+| `selectColumn`      | one value                                                                                     | `eq` on `enum` (or `kind: "text"`/`"number"`)                                |
+| `multiSelectColumn` | an array of values                                                                            | `inArray` (or `notInArray`) on `enum`/`text`/`number`                        |
+| `booleanColumn`     | `boolean`                                                                                     | `boolean` `eq`                                                               |
+| `dateColumn`        | a date preset without `kind` (`timeZone` default); with `within: true` also a `within` period | `date` preset (your `resolveDate`) or `within` period (your `resolvePeriod`) |
+| `arrayColumn`       | an array of values                                                                            | `arrayOverlaps` (has any), or `arrayContains` (has all)                      |
+| `filterColumn`      | the filter minus `kind`: `{ operator, value }`…                                               | any operator of `kind` (for a column with an operator picker)                |
+| `customColumn`      | yours                                                                                         | your `toFilter` / `fromFilter`                                               |
 
 - **`field`** renames: the table column `price` filters and sorts the model
   field `priceCents`. `bridge.kinds` is keyed by model field, ready for
@@ -1640,7 +1741,9 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
   `SortItem`, `SortDirection`, `FieldKindSpec`, `ScalarValue`.
 - **Compiled AST:** `CompiledWhere`, `CompiledCond`, `CompiledOp`, `TextMatchOp`.
 - **Compiler:** `compileFilters`, `compileFilterNode`, `DateFilterResolver`,
-  `SqlDialect`, `escapeLike`, `sqlTextOp`.
+  `DatePeriodResolver`, `FilterClock`, `DateResolveOptions`, `SqlDialect`, `escapeLike`,
+  `sqlTextOp`.
+- **Periods:** `DateWithin`, `DATE_PERIOD_OPERATORS`, `describePeriod`, `DescribePeriod`.
 - **Strictness & limits:** `UnknownMode`, `FilterProblem`, `FilterProblemKind`,
   `FilterLimitProblem`, `FilterIssue`, `FilterLimits`, `FilterPath`, `FilterOutcome`,
   `StrictnessOptions`, `Result`, `MAX_FILTER_DEPTH`, `FilterLimitError`,
@@ -1654,7 +1757,8 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
 - **Operators:** `OPERATORS_BY_KIND` and the `*_OPERATORS` constants +
   `*Operator` types.
 - **Sort:** `parseSortParam` (+ `fields`, `unknown`), `serializeSort`, `SortParamInput`.
-- **Describe:** `describeFieldFilter`, `describeColumnFilter`, `DescribeDate`.
+- **Describe:** `describeFieldFilter`, `describeColumnFilter`, `DescribeDate`,
+  `describePeriod`, `DescribePeriod`.
 - **Resource metadata:** `ResourceMetadata`, `FieldMetadata`, `FieldOption`,
   `ResourceCrud`, `PaginationStyle`.
 - **Pagination re-exports:** `parsePaginationParams`, `fromRelayArgs`,
@@ -1664,7 +1768,7 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
 
 The four ready-made schema subpaths export the **same names**: `FieldFilterSchema`,
 `TextFilterSchema`, `NumberFilterSchema`, `EnumFilterSchema`, `BooleanFilterSchema`,
-`DateFilterSchema`, `DatePresetSchema`, `ArrayFilterSchema`, `ColumnFilterSchema`,
+`DateFilterSchema`, `DatePresetSchema`, `DateWithinSchema`, `ArrayFilterSchema`, `ColumnFilterSchema`,
 `FiltersRequestSchema`, `FilterNodeSchema`, `SortItemSchema`, `SortSchema`. Peer is
 the matching validator (`valibot` / `zod` / `arktype` / `effect`). For effect 4,
 `@xtandard/lib/filters/effect/v4` exports the same names (`/effect` stays on
@@ -1677,7 +1781,8 @@ type.
   `globalFilterNode`, `toFilterNode`, `toSort`, `fromSort`), `TableGlobalFilterOptions`.
 - **Column builders:** `textColumn`, `numberColumn`, `numberRangeColumn`, `selectColumn`,
   `multiSelectColumn`, `booleanColumn`, `dateColumn`, `arrayColumn`, `filterColumn`,
-  `customColumn` → `TableColumnSpec`; inference: `InferTableFilterValues`, `InferTableKinds`.
+  `customColumn` → `TableColumnSpec`; inference: `InferTableFilterValues`, `InferTableKinds`;
+  date values `DatePresetValue`, `DatePeriodValue`.
 - **Sort / pagination:** `toSort`, `fromSort`, `toPagination`, `fromPagination`,
   `tablePaginationOptions`, `toCursorPagination`, `rememberCursor`, `TableCursors`.
 - **State types:** `TableColumnFiltersState`, `TableSortingState`, `TablePaginationState`.

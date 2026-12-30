@@ -186,7 +186,9 @@ if (problems) return Response.json({ error: "Invalid filters", problems }, { sta
 :::tip
 This tutorial has no `date` filters. If you add a `dateField`, pass a `resolveDate` function to
 `buildWhere`; a date preset without one throws. See
-[the `date` kind is injected](@BASE@/filters/#the-date-kind-is-injected).
+[the `date` kind is injected](@BASE@/filters/#the-date-kind-is-injected). For a period that moves with the clock ("the last 7 days", "this
+month"), use a `within` filter and pass `resolvePeriod` (and `now`, to fix the clock). See
+[periods that move](@BASE@/filters/#periods-that-move-within).
 :::
 
 ## 5. Sort with a keyset and paginate

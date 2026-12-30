@@ -1,6 +1,12 @@
 import { createKeysetSpec, type KeysetSortColumn, type KeysetWhere } from "../keyset.ts";
 import type { CursorDirection } from "../pagination.ts";
-import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
+import {
+  runCompileFilterNode,
+  runCompileFilters,
+  type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
+} from "./compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
 import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import type {
@@ -435,6 +441,8 @@ export function buildParams<M extends UnknownMode, L extends FilterLimits | unde
     spec: PostgrestFilterSpec;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ params: PostgrestParams }, M, L>;
 export function buildParams<L extends FilterLimits | undefined>(
@@ -442,6 +450,8 @@ export function buildParams<L extends FilterLimits | undefined>(
     spec: PostgrestFilterSpec;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ params: PostgrestParams }, "drop", L>;
 export function buildParams(
@@ -449,6 +459,8 @@ export function buildParams(
     spec: PostgrestFilterSpec;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { params: PostgrestParams };
 export function buildParams(
@@ -456,6 +468,8 @@ export function buildParams(
     spec: PostgrestFilterSpec;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilters({
@@ -464,6 +478,8 @@ export function buildParams(
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -496,6 +512,8 @@ export function buildFilterNode<
     spec: PostgrestFilterSpec;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ params: PostgrestParams }, M, L>;
 export function buildFilterNode<L extends FilterLimits | undefined>(
@@ -503,6 +521,8 @@ export function buildFilterNode<L extends FilterLimits | undefined>(
     spec: PostgrestFilterSpec;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ params: PostgrestParams }, "drop", L>;
 export function buildFilterNode(
@@ -510,6 +530,8 @@ export function buildFilterNode(
     spec: PostgrestFilterSpec;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { params: PostgrestParams };
 export function buildFilterNode(
@@ -517,6 +539,8 @@ export function buildFilterNode(
     spec: PostgrestFilterSpec;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilterNode({
@@ -525,6 +549,8 @@ export function buildFilterNode(
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -602,7 +628,13 @@ export function applyParamsToPostgrest<B extends PostgrestFilterBuilder>(
  */
 export function applyFiltersToPostgrest<B extends PostgrestFilterBuilder>(
   builder: B,
-  input: { spec: PostgrestFilterSpec; filters: ColumnFilter[]; resolveDate?: DateFilterResolver },
+  input: {
+    spec: PostgrestFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  },
 ): B {
   return applyParamsToPostgrest(builder, buildParams(input).params);
 }

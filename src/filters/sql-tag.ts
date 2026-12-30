@@ -2,6 +2,8 @@ import {
   runCompileFilterNode,
   runCompileFilters,
   type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
   type SqlDialect,
   sqlTextOp,
 } from "./compile.ts";
@@ -425,6 +427,8 @@ export function buildWhere<
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, M, L>;
@@ -434,6 +438,8 @@ export function buildWhere<S extends SqlTag, L extends FilterLimits | undefined>
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, "drop", L>;
@@ -443,6 +449,8 @@ export function buildWhere<S extends SqlTag>(
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: SqlTagFragment<S> | undefined };
@@ -452,6 +460,8 @@ export function buildWhere<S extends SqlTag>(
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -461,6 +471,8 @@ export function buildWhere<S extends SqlTag>(
     ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -501,6 +513,8 @@ export function buildFilterNode<
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, M, L>;
@@ -510,6 +524,8 @@ export function buildFilterNode<S extends SqlTag, L extends FilterLimits | undef
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, "drop", L>;
@@ -519,6 +535,8 @@ export function buildFilterNode<S extends SqlTag>(
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: SqlTagFragment<S> | undefined };
@@ -528,6 +546,8 @@ export function buildFilterNode<S extends SqlTag>(
     spec: Record<string, SqlTagFieldSpec | SqlTagConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -537,6 +557,8 @@ export function buildFilterNode<S extends SqlTag>(
     ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({

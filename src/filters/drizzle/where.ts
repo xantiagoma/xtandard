@@ -27,6 +27,8 @@ import {
   runCompileFilterNode,
   runCompileFilters,
   type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
   sqlTextOp,
 } from "../compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "../strict.ts";
@@ -196,6 +198,8 @@ export function buildWhere<M extends UnknownMode, L extends FilterLimits | undef
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: SQL | undefined }, M, L>;
 export function buildWhere<L extends FilterLimits | undefined>(
@@ -203,6 +207,8 @@ export function buildWhere<L extends FilterLimits | undefined>(
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: SQL | undefined }, "drop", L>;
 export function buildWhere(
@@ -210,6 +216,8 @@ export function buildWhere(
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: SQL | undefined };
 export function buildWhere(
@@ -217,6 +225,8 @@ export function buildWhere(
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilters({
@@ -225,6 +235,8 @@ export function buildWhere(
     ...specOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -264,6 +276,8 @@ export function buildFilterNode<
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: SQL | undefined }, M, L>;
 export function buildFilterNode<L extends FilterLimits | undefined>(
@@ -271,6 +285,8 @@ export function buildFilterNode<L extends FilterLimits | undefined>(
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: SQL | undefined }, "drop", L>;
 export function buildFilterNode(
@@ -278,6 +294,8 @@ export function buildFilterNode(
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: SQL | undefined };
 export function buildFilterNode(
@@ -285,6 +303,8 @@ export function buildFilterNode(
     spec: Record<string, FieldSpec | ConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilterNode({
@@ -293,6 +313,8 @@ export function buildFilterNode(
     ...specOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({

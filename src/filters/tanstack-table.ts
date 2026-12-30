@@ -25,7 +25,9 @@ import type {
   PagePagination,
 } from "../pagination.ts";
 import type {
+  DatePreset,
   DateUnit,
+  DateWithin,
   FieldFilter,
   FieldKind,
   FilterNode,
@@ -185,6 +187,11 @@ function parseOperatorValue<K extends FieldKind>(kind: K, value: unknown): Filte
   }
   if ("timeZone" in value) leaf.tz = value.timeZone;
   if ("anchor" in value) leaf.a = value.anchor;
+  if ("last" in value) leaf.l = value.last;
+  if ("this" in value) {
+    if (!isString(value.this) || !Object.hasOwn(UNIT_CODE, value.this)) return null;
+    leaf.th = UNIT_CODE[value.this as DateUnit];
+  }
   if (value.end !== undefined) leaf.e = value.end;
   if (value.weekStartsOn !== undefined) leaf.ws = value.weekStartsOn;
 
@@ -459,10 +466,23 @@ export type DatePresetValue = {
 };
 
 /**
+ * A `within` period as a table value: the model's `DateWithin` without `kind`
+ * (`{ operator: "within", last: 7, unit: "day" }` or `{ operator: "within", this: "month" }`);
+ * `timeZone` may be left out when the column has a default.
+ */
+export type DatePeriodValue =
+  | { operator: "within"; last: number; unit: DateUnit; weekStartsOn?: number; timeZone?: string }
+  | { operator: "within"; this: DateUnit; weekStartsOn?: number; timeZone?: string };
+
+/**
  * A date preset picker: the value is a {@link DatePresetValue} (e.g. "this
  * month", or a `between` range with `end`) and becomes a `date` filter. With
  * `timeZone`, the value may omit it (and `fromFilter` leaves it out again
  * when it matches). The preset is resolved later by your `resolveDate`.
+ *
+ * With `within: true` the picker may also offer periods that move with the clock
+ * ({@link DatePeriodValue}: "the last 7 days", "this month"), resolved later by your
+ * `resolvePeriod`. Without it a `within` value is refused, as in 0.10.
  *
  * @example
  * ```ts
@@ -472,30 +492,46 @@ export type DatePresetValue = {
  * createdAt.toFilter({ operator: "is", unit: "month", anchor: "2026-02-01T00:00:00" });
  * // → { kind: "date", operator: "is", unit: "month", timeZone: "Europe/Madrid", anchor: "2026-02-01T00:00:00" }
  * createdAt.toFilter({ operator: "is", unit: "fortnight", anchor: "2026-02-01T00:00:00" }); // → null
+ *
+ * const updatedAt = dateColumn({ timeZone: "Europe/Madrid", within: true });
+ * updatedAt.toFilter({ operator: "within", last: 7, unit: "day" });
+ * // → { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "Europe/Madrid" }
  * ```
  */
 export function dateColumn<const F extends string | undefined = undefined>(
-  options: FieldOption<F> & { timeZone?: string } = {},
-): TableColumnSpec<DatePresetValue, "date", NoInfer<F>> {
+  options: FieldOption<F> & { timeZone?: string; within: true },
+): TableColumnSpec<DatePresetValue | DatePeriodValue, "date", NoInfer<F>>;
+export function dateColumn<const F extends string | undefined = undefined>(
+  options?: FieldOption<F> & { timeZone?: string; within?: false },
+): TableColumnSpec<DatePresetValue, "date", NoInfer<F>>;
+export function dateColumn(
+  options: FieldOption<string | undefined> & { timeZone?: string; within?: boolean } = {},
+): TableColumnSpec<DatePresetValue | DatePeriodValue, "date", string | undefined> {
   const defaultTimeZone = options.timeZone;
+  const periods = options.within === true;
 
   return {
     kind: "date",
-    field: options.field as F,
+    field: options.field,
     toFilter: (value) => {
       if (!isRecord(value)) return null;
 
       const timeZone = value.timeZone ?? defaultTimeZone;
       const filter = parseOperatorValue("date", { ...value, timeZone });
+      if (!filter || filter.operator === "isNull" || filter.operator === "isNotNull") return null;
 
-      return filter && "unit" in filter ? filter : null;
+      return filter.operator === "within" && !periods ? null : filter;
     },
     fromFilter: (filter) => {
-      if (!("unit" in filter)) return undefined;
+      if (!("timeZone" in filter)) return undefined; // isNull / isNotNull
+      const f = filter as DatePreset | DateWithin;
+      if (f.operator === "within" && !periods) return undefined;
 
-      const { kind: _kind, timeZone, ...rest } = filter;
+      const { kind: _kind, timeZone, ...rest } = f;
 
-      return timeZone === defaultTimeZone ? rest : { ...rest, timeZone };
+      return (timeZone === defaultTimeZone ? rest : { ...rest, timeZone }) as
+        | DatePresetValue
+        | DatePeriodValue;
     },
   };
 }

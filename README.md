@@ -524,6 +524,9 @@ conditions, values }`; `"refuse"` returns a `Result` naming each unknown field /
   (drizzle, kysely, knex, sql-tag, memory, mongo, prisma, drizzle-rqb v2, elasticsearch).
 - The **`date` kind is injected** — its DST-aware `resolveDate` (→ `[gte, lt)`)
   and chip-label `describeDate` are passed in, so no date library is bundled.
+- **Periods that move:** `{ operator: "within", last: 7, unit: "day" }` /
+  `{ operator: "within", this: "month" }` are resolved at compile time by an injected
+  `resolvePeriod` against the caller's clock (`now`), so a saved view never grows old.
 - **TanStack Table** (`@xtandard/lib/filters/tanstack-table`, zero deps, v8 and
   v9): a per-column spec converts `columnFilters` / `globalFilter` / `sorting` /
   `pagination` to and from the model, so a `manual*` table is filtered, sorted

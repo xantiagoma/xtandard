@@ -78,8 +78,24 @@ const filtersScope = scope({
     "end?": plainDateTime,
     "weekStartsOn?": weekStartsOn,
   },
+  dateWithinLast: {
+    kind: "'date'",
+    operator: "'within'",
+    last: "number.integer >= 1",
+    unit,
+    timeZone,
+    "weekStartsOn?": weekStartsOn,
+  },
+  dateWithinThis: {
+    kind: "'date'",
+    operator: "'within'",
+    this: unit,
+    timeZone,
+    "weekStartsOn?": weekStartsOn,
+  },
+  dateWithin: "dateWithinLast | dateWithinThis",
   dateUnaryLeaf: { kind: "'date'", operator: unaryOp },
-  dateFilter: "datePreset | dateUnaryLeaf",
+  dateFilter: "datePreset | dateWithin | dateUnaryLeaf",
 
   arrayOpsLeaf: { kind: "'array'", operator: arrayOp, values: "(string | number)[]" },
   arrayUnaryLeaf: { kind: "'array'", operator: unaryOp },
@@ -215,7 +231,8 @@ export const DatePresetSchema = filters.datePreset;
 
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -230,6 +247,22 @@ export const DatePresetSchema = filters.datePreset;
  * ```
  */
 export const DateFilterSchema = filters.dateFilter;
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import { type } from "arktype";
+ * import { DateWithinSchema } from "@xtandard/lib/filters/arktype";
+ *
+ * DateWithinSchema({ kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" }); // → the input
+ * DateWithinSchema({ kind: "date", operator: "within", this: "fortnight", timeZone: "UTC" }) instanceof type.errors; // → true
+ * ```
+ */
+export const DateWithinSchema = filters.dateWithin;
 
 /**
  * Validates an `array`-kind field filter (the model's `ArrayFilter`): an

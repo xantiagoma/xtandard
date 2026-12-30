@@ -1,4 +1,10 @@
-import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
+import {
+  runCompileFilterNode,
+  runCompileFilters,
+  type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
+} from "./compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
 import type {
   AnyConditionCall,
@@ -355,6 +361,8 @@ export function buildWhere<M extends UnknownMode, L extends FilterLimits | undef
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: PrismaWhere | undefined }, M, L>;
 export function buildWhere<L extends FilterLimits | undefined>(
@@ -362,6 +370,8 @@ export function buildWhere<L extends FilterLimits | undefined>(
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: PrismaWhere | undefined }, "drop", L>;
 export function buildWhere(
@@ -369,6 +379,8 @@ export function buildWhere(
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: PrismaWhere | undefined };
 export function buildWhere(
@@ -376,6 +388,8 @@ export function buildWhere(
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilters({
@@ -384,6 +398,8 @@ export function buildWhere(
     ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -419,6 +435,8 @@ export function buildFilterNode<
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ where: PrismaWhere | undefined }, M, L>;
 export function buildFilterNode<L extends FilterLimits | undefined>(
@@ -426,6 +444,8 @@ export function buildFilterNode<L extends FilterLimits | undefined>(
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ where: PrismaWhere | undefined }, "drop", L>;
 export function buildFilterNode(
@@ -433,6 +453,8 @@ export function buildFilterNode(
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { where: PrismaWhere | undefined };
 export function buildFilterNode(
@@ -440,6 +462,8 @@ export function buildFilterNode(
     spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilterNode({
@@ -448,6 +472,8 @@ export function buildFilterNode(
     ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({

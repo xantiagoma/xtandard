@@ -124,6 +124,8 @@ function argumentsOk(kind: FieldKind, filter: Record<string, unknown>): boolean 
     case "before":
     case "after":
       return datePresetOk(filter);
+    case "within":
+      return dateWithinOk(filter);
     default:
       return scalarGuard(kind)(filter.value);
   }
@@ -135,6 +137,23 @@ function datePresetOk(filter: Record<string, unknown>): boolean {
     isString(filter.timeZone) &&
     isString(filter.anchor) &&
     (filter.end === undefined || isString(filter.end)) &&
+    (filter.weekStartsOn === undefined || isNumber(filter.weekStartsOn))
+  );
+}
+
+/** `{ last: N, unit }` (N a positive integer) or `{ this: unit }`, never both, in a `timeZone`. */
+function dateWithinOk(filter: Record<string, unknown>): boolean {
+  const last =
+    Number.isInteger(filter.last) &&
+    (filter.last as number) >= 1 &&
+    DATE_UNIT_SET.has(filter.unit) &&
+    filter.this === undefined;
+  const current =
+    DATE_UNIT_SET.has(filter.this) && filter.last === undefined && filter.unit === undefined;
+
+  return (
+    (last || current) &&
+    isString(filter.timeZone) &&
     (filter.weekStartsOn === undefined || isNumber(filter.weekStartsOn))
   );
 }

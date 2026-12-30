@@ -1,4 +1,10 @@
-import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
+import {
+  runCompileFilterNode,
+  runCompileFilters,
+  type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
+} from "./compile.ts";
 import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
 import type {
   AnyConditionCall,
@@ -329,6 +335,8 @@ export function buildFilter<M extends UnknownMode, L extends FilterLimits | unde
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, M, L>;
 export function buildFilter<L extends FilterLimits | undefined>(
@@ -336,6 +344,8 @@ export function buildFilter<L extends FilterLimits | undefined>(
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, "drop", L>;
 export function buildFilter(
@@ -343,6 +353,8 @@ export function buildFilter(
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { filter: MongoFilter | undefined };
 export function buildFilter(
@@ -350,6 +362,8 @@ export function buildFilter(
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilters({
@@ -358,6 +372,8 @@ export function buildFilter(
     ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({
@@ -393,6 +409,8 @@ export function buildFilterNode<
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, M, L>;
 export function buildFilterNode<L extends FilterLimits | undefined>(
@@ -400,6 +418,8 @@ export function buildFilterNode<L extends FilterLimits | undefined>(
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ filter: MongoFilter | undefined }, "drop", L>;
 export function buildFilterNode(
@@ -407,6 +427,8 @@ export function buildFilterNode(
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & { unknown?: "drop"; limits?: undefined },
 ): { filter: MongoFilter | undefined };
 export function buildFilterNode(
@@ -414,6 +436,8 @@ export function buildFilterNode(
     spec: Record<string, MongoFieldSpec | MongoConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
   } & StrictnessOptions,
 ): unknown {
   const run = runCompileFilterNode({
@@ -422,6 +446,8 @@ export function buildFilterNode(
     ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
   return shapeOutcome(input, run, (where) => ({

@@ -40,6 +40,7 @@ import type {
   CompiledCond,
   CompiledWhere,
   DatePreset,
+  DateWithin,
   FieldFilter,
   FieldKindSpec,
   FilterLimits,
@@ -55,6 +56,65 @@ export type DateFilterResolver = (input: { value: DatePreset }) => {
   start: Date | null;
   end: Date | null;
 };
+
+/**
+ * Resolve a `within` period ({@link DateWithin}) to half-open `[start, end)` instant bounds.
+ * It gets the period as it is and `now`, the clock of whoever compiles (the `now` option, or
+ * the current time). One compile hands every period the same `now`.
+ *
+ * @example
+ * ```ts
+ * import type { DatePeriodResolver } from "@xtandard/lib/filters";
+ *
+ * // a sketch for days only; docs/FILTERS.md has a complete Temporal resolver for every unit
+ * const DAY = 86_400_000;
+ * const resolvePeriod: DatePeriodResolver = ({ value, now }) =>
+ *   "last" in value && value.unit === "day"
+ *     ? { start: new Date(now.getTime() - value.last * DAY), end: now }
+ *     : { start: null, end: null };
+ * ```
+ */
+export type DatePeriodResolver = (input: { value: DateWithin; now: Date }) => {
+  start: Date | null;
+  end: Date | null;
+};
+
+/** The compile's clock for `within` periods: a `Date`, or a function read once per compile. */
+export type FilterClock = Date | (() => Date);
+
+/** The date options every build function takes: the preset and period resolvers, and the clock. */
+export type DateResolveOptions = {
+  /** Resolves a `date` preset (`is` / `before` / `after` / `between` around an `anchor`). */
+  resolveDate?: DateFilterResolver;
+  /** Resolves a `within` period (`last: N` / `this` unit), with {@link now}. */
+  resolvePeriod?: DatePeriodResolver;
+  /** The clock `within` periods are resolved against. Default: the current time. */
+  now?: FilterClock;
+};
+
+/** @internal The date resolvers of one compile, `now` read at most once. */
+type DateCtx = {
+  resolveDate: DateFilterResolver | undefined;
+  resolvePeriod: DatePeriodResolver | undefined;
+  now: () => Date;
+};
+
+function dateCtxOf(input: DateResolveOptions): DateCtx {
+  let at: Date | undefined;
+
+  return {
+    resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: () => {
+      if (at === undefined) {
+        const clock = input.now;
+        at = clock === undefined ? new Date() : typeof clock === "function" ? clock() : clock;
+      }
+
+      return at;
+    },
+  };
+}
 
 /**
  * SQL dialect for the SQL adapters (kysely/knex). Affects the ops with no
@@ -135,14 +195,15 @@ const allOf = (nodes: CompiledWhere[]): CompiledWhere | null =>
  * becomes `gte AND lte` and `notBetween` becomes `lt OR gt` — we never emit SQL
  * `BETWEEN` (its inclusive upper bound is a footgun, especially for timestamps;
  * see https://wiki.postgresql.org/wiki/Don't_Do_This). The `date` preset is
- * resolved to a half-open `[gte, lt)` window via the injected resolver.
+ * resolved to a half-open `[gte, lt)` window via the injected resolver, a `within` period
+ * the same way via `resolvePeriod` and the compile's `now`.
  */
 function fieldWhere(input: {
   field: string;
   filter: FieldFilter;
-  resolveDate: DateFilterResolver | undefined;
+  dates: DateCtx;
 }): CompiledWhere | null {
-  const { field, filter, resolveDate } = input;
+  const { field, filter, dates } = input;
 
   switch (filter.kind) {
     case "text": {
@@ -192,15 +253,26 @@ function fieldWhere(input: {
       return leaf({ field, op: filter.operator });
     }
     case "date": {
-      if (!("anchor" in filter)) return leaf({ field, op: filter.operator });
-
-      if (!resolveDate) {
-        throw new Error(
-          "compileFilters: a `date` preset filter requires a `resolveDate` resolver (none provided).",
-        );
+      let window: { start: Date | null; end: Date | null };
+      if (filter.operator === "within") {
+        if (!dates.resolvePeriod) {
+          throw new Error(
+            "compileFilters: a `date` `within` filter requires a `resolvePeriod` resolver (none provided).",
+          );
+        }
+        window = dates.resolvePeriod({ value: filter, now: dates.now() });
+      } else if ("anchor" in filter) {
+        if (!dates.resolveDate) {
+          throw new Error(
+            "compileFilters: a `date` preset filter requires a `resolveDate` resolver (none provided).",
+          );
+        }
+        window = dates.resolveDate({ value: filter });
+      } else {
+        return leaf({ field, op: filter.operator });
       }
 
-      const { start, end } = resolveDate({ value: filter });
+      const { start, end } = window;
       const nodes: CompiledWhere[] = [];
       if (start) nodes.push(leaf({ field, op: "gte", value: start }));
       if (end) nodes.push(leaf({ field, op: "lt", value: end }));
@@ -227,14 +299,14 @@ function leafWhere(
   return fieldWhere({
     field: field as string,
     filter: filter as FieldFilter,
-    resolveDate: ctx.resolveDate,
+    dates: ctx.dates,
   });
 }
 
 type CompileCtx = {
   spec: FieldKindSpec;
   operators: Record<string, readonly string[]> | undefined;
-  resolveDate: DateFilterResolver | undefined;
+  dates: DateCtx;
   full: boolean;
   problems: FilterProblem[];
 };
@@ -243,18 +315,17 @@ function contextOf(input: CompileInput): CompileCtx {
   return {
     spec: input.spec,
     operators: input.operators,
-    resolveDate: input.resolveDate,
+    dates: dateCtxOf(input),
     full: fullCheck(input.unknown),
     problems: [],
   };
 }
 
 /** The options `compileFilters` / `compileFilterNode` share. */
-export type CompileInput = {
+export type CompileInput = DateResolveOptions & {
   spec: FieldKindSpec;
   /** Per-field operator allow-lists (condition fields); a field not listed accepts its kind's. */
   operators?: Record<string, readonly string[]>;
-  resolveDate?: DateFilterResolver;
   unknown?: UnknownMode;
   limits?: FilterLimits;
 };

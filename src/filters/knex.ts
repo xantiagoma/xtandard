@@ -2,6 +2,8 @@ import {
   runCompileFilterNode,
   runCompileFilters,
   type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
   type SqlDialect,
   sqlTextOp,
 } from "./compile.ts";
@@ -412,6 +414,8 @@ export function buildWhereSql<
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ fragment: Fragment | null }, M, L>;
@@ -420,6 +424,8 @@ export function buildWhereSql<L extends FilterLimits | undefined>(
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ fragment: Fragment | null }, "drop", L>;
@@ -428,6 +434,8 @@ export function buildWhereSql(
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): Fragment | null;
@@ -436,6 +444,8 @@ export function buildWhereSql(
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -445,6 +455,8 @@ export function buildWhereSql(
     ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
   const render = (where: CompiledWhere | null) =>
     toFilterWhereSql({
@@ -493,6 +505,8 @@ export function applyFiltersToKnex<Q extends KnexFilterQuery>(
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   },
 ): Q {
@@ -528,6 +542,8 @@ export function buildFilterNodeSql<
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown: M; limits?: L },
 ): FilterOutcome<{ fragment: Fragment | null }, M, L>;
@@ -536,6 +552,8 @@ export function buildFilterNodeSql<L extends FilterLimits | undefined>(
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits: L },
 ): FilterOutcome<{ fragment: Fragment | null }, "drop", L>;
@@ -544,6 +562,8 @@ export function buildFilterNodeSql(
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & { unknown?: "drop"; limits?: undefined },
 ): Fragment | null;
@@ -552,6 +572,8 @@ export function buildFilterNodeSql(
     spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     node: FilterNode;
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: SqlDialect;
   } & StrictnessOptions,
 ): unknown {
@@ -561,6 +583,8 @@ export function buildFilterNodeSql(
     ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
   const render = (where: CompiledWhere | null) =>
     toFilterWhereSql({

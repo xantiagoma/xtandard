@@ -73,7 +73,42 @@ export type DatePreset = {
   weekStartsOn?: number;
 };
 
-export type DateFilter = DatePreset | { kind: "date"; operator: "isNull" | "isNotNull" };
+/**
+ * A period that moves with the clock: `last: N` `unit`s up to now, or `this` `unit` (the
+ * current day/week/month …), in `timeZone`. A saved view with it never grows old. It is
+ * resolved when the filter is compiled: the compiler hands it, as it is, to the injected
+ * `resolvePeriod` together with `now` (the caller's clock), and renders the returned
+ * half-open `[start, end)` window like a preset's.
+ *
+ * @example
+ * ```ts
+ * const lastWeek: DateWithin = { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "America/Bogota" };
+ * const thisMonth: DateWithin = { kind: "date", operator: "within", this: "month", timeZone: "America/Bogota" };
+ * ```
+ */
+export type DateWithin =
+  | {
+      kind: "date";
+      operator: "within";
+      /** How many `unit`s back from now (a positive integer). */
+      last: number;
+      unit: DateUnit;
+      timeZone: string;
+      weekStartsOn?: number;
+    }
+  | {
+      kind: "date";
+      operator: "within";
+      /** The current period of this unit (today, this week, this month …). */
+      this: DateUnit;
+      timeZone: string;
+      weekStartsOn?: number;
+    };
+
+export type DateFilter =
+  | DatePreset
+  | DateWithin
+  | { kind: "date"; operator: "isNull" | "isNotNull" };
 
 export type ArrayFilter =
   | {

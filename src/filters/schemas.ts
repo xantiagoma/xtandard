@@ -212,10 +212,43 @@ export const DatePresetSchema = v.object({
   weekStartsOn: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6))),
 });
 const DateUnary = v.object({ kind: v.literal("date"), operator: v.picklist(UNARY_OPERATORS) });
+const WeekStartsOn = v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)));
+const DateWithinLast = v.object({
+  kind: v.literal("date"),
+  operator: v.literal("within"),
+  last: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  unit: v.picklist(DATE_UNITS),
+  timeZone: TimeZoneStringSchema,
+  weekStartsOn: WeekStartsOn,
+});
+const DateWithinThis = v.object({
+  kind: v.literal("date"),
+  operator: v.literal("within"),
+  this: v.picklist(DATE_UNITS),
+  timeZone: TimeZoneStringSchema,
+  weekStartsOn: WeekStartsOn,
+});
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import * as v from "valibot";
+ * import { DateWithinSchema } from "@xtandard/lib/filters/valibot";
+ *
+ * v.is(DateWithinSchema, { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" }); // → true
+ * v.is(DateWithinSchema, { kind: "date", operator: "within", last: 0, unit: "day", timeZone: "UTC" }); // → false
+ * ```
+ */
+export const DateWithinSchema = v.union([DateWithinLast, DateWithinThis]);
 
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -229,7 +262,12 @@ const DateUnary = v.object({ kind: v.literal("date"), operator: v.picklist(UNARY
  * // → false (dates use presets, not `eq`)
  * ```
  */
-export const DateFilterSchema = v.variant("operator", [DatePresetSchema, DateUnary]);
+export const DateFilterSchema = v.variant("operator", [
+  DatePresetSchema,
+  DateWithinLast,
+  DateWithinThis,
+  DateUnary,
+]);
 
 const ArrayElement = v.union([v.string(), v.number()]);
 const ArrayOps = v.object({

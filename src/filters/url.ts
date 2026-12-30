@@ -18,7 +18,7 @@
  *   `{ not: … }` — instead of `{ type, nodes }`;
  * - keys abbreviate (`field`→`f`, `operator`→`o`, `value`→`v`, `values`→`vs`,
  *   `from`→`fr`/`to`→`to`; date `unit`→`u`/`timeZone`→`tz`/`anchor`→`a`/`end`→`e`/
- *   `weekStartsOn`→`ws`);
+ *   `weekStartsOn`→`ws`; a `within` period's `last`→`l`, `this`→`th` (a unit code));
  * - operators and date units map to short codes ({@link OPERATOR_CODE},
  *   {@link UNIT_CODE}).
  *
@@ -40,6 +40,7 @@ import type {
   DateFilter,
   DatePreset,
   DateUnit,
+  DateWithin,
   EnumFilter,
   FieldFilter,
   FieldKind,
@@ -124,6 +125,7 @@ export const OPERATOR_CODE: Record<AnyOperator, string> = {
   is: "is",
   before: "bf",
   after: "af",
+  within: "wi",
 };
 
 /**
@@ -145,6 +147,8 @@ export function operatorFromCode(code: string): AnyOperator | null {
       return "eq";
     case "ne":
       return "ne";
+    case "wi":
+      return "within";
     case "lt":
       return "lt";
     case "gt":
@@ -274,6 +278,10 @@ export type CompactLeaf = {
   a?: string;
   e?: string;
   ws?: number;
+  /** A `within` period's `last` (a count). */
+  l?: number;
+  /** A `within` period's `this` (a unit code). */
+  th?: string;
 };
 
 /** A compact and/or/not tree — connectives are a single key. */
@@ -288,6 +296,13 @@ export type CompactNode =
 function compactLeaf(field: string, filter: FieldFilter): CompactLeaf {
   const o = OPERATOR_CODE[filter.operator];
 
+  if (filter.kind === "date" && filter.operator === "within") {
+    const ws = filter.weekStartsOn !== undefined ? { ws: filter.weekStartsOn } : {};
+
+    return "last" in filter
+      ? { f: field, o, l: filter.last, u: UNIT_CODE[filter.unit], tz: filter.timeZone, ...ws }
+      : { f: field, o, th: UNIT_CODE[filter.this], tz: filter.timeZone, ...ws };
+  }
   if ("anchor" in filter) {
     return {
       f: field,
@@ -484,6 +499,8 @@ function dateFilter(o: string, x: Record<string, unknown>): DateFilter | null {
   const unary = asUnary(o);
   if (unary) return { kind: "date", operator: unary };
 
+  if (o === "within") return dateWithin(x);
+
   const preset = asDatePreset(o);
   if (!preset) return null;
 
@@ -498,6 +515,23 @@ function dateFilter(o: string, x: Record<string, unknown>): DateFilter | null {
   if (x.ws !== undefined) base.weekStartsOn = x.ws;
 
   return base;
+}
+
+function dateWithin(x: Record<string, unknown>): DateWithin | null {
+  if (!isString(x.tz)) return null;
+  if (x.ws !== undefined && !isNumber(x.ws)) return null;
+  const ws = x.ws !== undefined ? { weekStartsOn: x.ws } : {};
+
+  if (x.l !== undefined) {
+    const unit = isString(x.u) ? unitFromCode(x.u) : null;
+    if (!Number.isInteger(x.l) || (x.l as number) < 1 || !unit || x.th !== undefined) return null;
+
+    return { kind: "date", operator: "within", last: x.l as number, unit, timeZone: x.tz, ...ws };
+  }
+  const current = isString(x.th) ? unitFromCode(x.th) : null;
+  if (!current || x.u !== undefined) return null;
+
+  return { kind: "date", operator: "within", this: current, timeZone: x.tz, ...ws };
 }
 
 function expandLeaf(x: Record<string, unknown>, kind: FieldKind, o: string): FieldFilter | null {
