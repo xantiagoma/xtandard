@@ -12,6 +12,7 @@
 import * as v from "valibot";
 
 import type { FilterNode } from "./types.ts";
+import { FILTER_DEPTH_MESSAGE, isWithinFilterDepth } from "./strict.ts";
 import { PlainDateTimeSchema } from "../temporal-schemas.ts";
 import { isValidTimeZone } from "../valibot-utils.ts";
 import {
@@ -211,10 +212,43 @@ export const DatePresetSchema = v.object({
   weekStartsOn: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6))),
 });
 const DateUnary = v.object({ kind: v.literal("date"), operator: v.picklist(UNARY_OPERATORS) });
+const WeekStartsOn = v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(6)));
+const DateWithinLast = v.object({
+  kind: v.literal("date"),
+  operator: v.literal("within"),
+  last: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  unit: v.picklist(DATE_UNITS),
+  timeZone: TimeZoneStringSchema,
+  weekStartsOn: WeekStartsOn,
+});
+const DateWithinThis = v.object({
+  kind: v.literal("date"),
+  operator: v.literal("within"),
+  this: v.picklist(DATE_UNITS),
+  timeZone: TimeZoneStringSchema,
+  weekStartsOn: WeekStartsOn,
+});
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import * as v from "valibot";
+ * import { DateWithinSchema } from "@xtandard/lib/filters/valibot";
+ *
+ * v.is(DateWithinSchema, { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" }); // → true
+ * v.is(DateWithinSchema, { kind: "date", operator: "within", last: 0, unit: "day", timeZone: "UTC" }); // → false
+ * ```
+ */
+export const DateWithinSchema = v.union([DateWithinLast, DateWithinThis]);
 
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -228,7 +262,12 @@ const DateUnary = v.object({ kind: v.literal("date"), operator: v.picklist(UNARY
  * // → false (dates use presets, not `eq`)
  * ```
  */
-export const DateFilterSchema = v.variant("operator", [DatePresetSchema, DateUnary]);
+export const DateFilterSchema = v.variant("operator", [
+  DatePresetSchema,
+  DateWithinLast,
+  DateWithinThis,
+  DateUnary,
+]);
 
 const ArrayElement = v.union([v.string(), v.number()]);
 const ArrayOps = v.object({
@@ -370,6 +409,8 @@ export const SortSchema = v.array(SortItemSchema);
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), annotated as
  * `v.GenericSchema<FilterNode>` for recursion without a cast.
+ * A tree nested deeper than `MAX_FILTER_DEPTH` (100) levels fails validation
+ * before the recursive part runs, so a hostile body can't overflow the stack.
  *
  * @example
  * ```ts
@@ -392,11 +433,17 @@ export const SortSchema = v.array(SortItemSchema);
  * // → false (unknown connective)
  * ```
  */
-export const FilterNodeSchema: v.GenericSchema<FilterNode> = v.lazy(() =>
+export const FilterNodeSchema: v.GenericSchema<FilterNode> = v.pipe(
+  // measured iteratively first: past MAX_FILTER_DEPTH the recursive tree below never runs
+  v.custom<FilterNode>(isWithinFilterDepth, FILTER_DEPTH_MESSAGE),
+  v.lazy(() => FilterNodeTree),
+);
+
+const FilterNodeTree: v.GenericSchema<FilterNode> = v.lazy(() =>
   v.variant("type", [
     v.object({ type: v.literal("column"), field: v.string(), filter: FieldFilterSchema }),
-    v.object({ type: v.literal("and"), nodes: v.array(FilterNodeSchema) }),
-    v.object({ type: v.literal("or"), nodes: v.array(FilterNodeSchema) }),
-    v.object({ type: v.literal("not"), node: FilterNodeSchema }),
+    v.object({ type: v.literal("and"), nodes: v.array(FilterNodeTree) }),
+    v.object({ type: v.literal("or"), nodes: v.array(FilterNodeTree) }),
+    v.object({ type: v.literal("not"), node: FilterNodeTree }),
   ]),
 );

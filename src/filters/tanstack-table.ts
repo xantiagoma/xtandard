@@ -25,13 +25,19 @@ import type {
   PagePagination,
 } from "../pagination.ts";
 import type {
+  DatePreset,
   DateUnit,
+  DateWithin,
   FieldFilter,
   FieldKind,
   FilterNode,
+  FilterOutcome,
+  FilterProblem,
   FiltersRequest,
   Sort,
+  UnknownMode,
 } from "./types.ts";
+import { shapeOutcome } from "./strict.ts";
 import type { AnyOperator } from "./url.ts";
 import { expandFilters, OPERATOR_CODE, UNIT_CODE } from "./url.ts";
 
@@ -150,6 +156,13 @@ function toNumber(x: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** A table filter value that means "no filter": nothing, blank, or a list of blanks. */
+function isEmptyValue(x: unknown): boolean {
+  if (x === undefined || x === null || x === "") return true;
+
+  return Array.isArray(x) && x.every((e) => e === undefined || e === null || e === "");
+}
+
 function compact<T>(xs: readonly (T | null)[]): T[] {
   return xs.filter((x): x is T => x !== null);
 }
@@ -174,6 +187,11 @@ function parseOperatorValue<K extends FieldKind>(kind: K, value: unknown): Filte
   }
   if ("timeZone" in value) leaf.tz = value.timeZone;
   if ("anchor" in value) leaf.a = value.anchor;
+  if ("last" in value) leaf.l = value.last;
+  if ("this" in value) {
+    if (!isString(value.this) || !Object.hasOwn(UNIT_CODE, value.this)) return null;
+    leaf.th = UNIT_CODE[value.this as DateUnit];
+  }
   if (value.end !== undefined) leaf.e = value.end;
   if (value.weekStartsOn !== undefined) leaf.ws = value.weekStartsOn;
 
@@ -448,10 +466,23 @@ export type DatePresetValue = {
 };
 
 /**
+ * A `within` period as a table value: the model's `DateWithin` without `kind`
+ * (`{ operator: "within", last: 7, unit: "day" }` or `{ operator: "within", this: "month" }`);
+ * `timeZone` may be left out when the column has a default.
+ */
+export type DatePeriodValue =
+  | { operator: "within"; last: number; unit: DateUnit; weekStartsOn?: number; timeZone?: string }
+  | { operator: "within"; this: DateUnit; weekStartsOn?: number; timeZone?: string };
+
+/**
  * A date preset picker: the value is a {@link DatePresetValue} (e.g. "this
  * month", or a `between` range with `end`) and becomes a `date` filter. With
  * `timeZone`, the value may omit it (and `fromFilter` leaves it out again
  * when it matches). The preset is resolved later by your `resolveDate`.
+ *
+ * With `within: true` the picker may also offer periods that move with the clock
+ * ({@link DatePeriodValue}: "the last 7 days", "this month"), resolved later by your
+ * `resolvePeriod`. Without it a `within` value is refused, as in 0.10.
  *
  * @example
  * ```ts
@@ -461,30 +492,46 @@ export type DatePresetValue = {
  * createdAt.toFilter({ operator: "is", unit: "month", anchor: "2026-02-01T00:00:00" });
  * // → { kind: "date", operator: "is", unit: "month", timeZone: "Europe/Madrid", anchor: "2026-02-01T00:00:00" }
  * createdAt.toFilter({ operator: "is", unit: "fortnight", anchor: "2026-02-01T00:00:00" }); // → null
+ *
+ * const updatedAt = dateColumn({ timeZone: "Europe/Madrid", within: true });
+ * updatedAt.toFilter({ operator: "within", last: 7, unit: "day" });
+ * // → { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "Europe/Madrid" }
  * ```
  */
 export function dateColumn<const F extends string | undefined = undefined>(
-  options: FieldOption<F> & { timeZone?: string } = {},
-): TableColumnSpec<DatePresetValue, "date", NoInfer<F>> {
+  options: FieldOption<F> & { timeZone?: string; within: true },
+): TableColumnSpec<DatePresetValue | DatePeriodValue, "date", NoInfer<F>>;
+export function dateColumn<const F extends string | undefined = undefined>(
+  options?: FieldOption<F> & { timeZone?: string; within?: false },
+): TableColumnSpec<DatePresetValue, "date", NoInfer<F>>;
+export function dateColumn(
+  options: FieldOption<string | undefined> & { timeZone?: string; within?: boolean } = {},
+): TableColumnSpec<DatePresetValue | DatePeriodValue, "date", string | undefined> {
   const defaultTimeZone = options.timeZone;
+  const periods = options.within === true;
 
   return {
     kind: "date",
-    field: options.field as F,
+    field: options.field,
     toFilter: (value) => {
       if (!isRecord(value)) return null;
 
       const timeZone = value.timeZone ?? defaultTimeZone;
       const filter = parseOperatorValue("date", { ...value, timeZone });
+      if (!filter || filter.operator === "isNull" || filter.operator === "isNotNull") return null;
 
-      return filter && "unit" in filter ? filter : null;
+      return filter.operator === "within" && !periods ? null : filter;
     },
     fromFilter: (filter) => {
-      if (!("unit" in filter)) return undefined;
+      if (!("timeZone" in filter)) return undefined; // isNull / isNotNull
+      const f = filter as DatePreset | DateWithin;
+      if (f.operator === "within" && !periods) return undefined;
 
-      const { kind: _kind, timeZone, ...rest } = filter;
+      const { kind: _kind, timeZone, ...rest } = f;
 
-      return timeZone === defaultTimeZone ? rest : { ...rest, timeZone };
+      return (timeZone === defaultTimeZone ? rest : { ...rest, timeZone }) as
+        | DatePresetValue
+        | DatePeriodValue;
     },
   };
 }
@@ -842,7 +889,17 @@ export type TableBridge<C extends TableColumns, G extends readonly string[] = []
   readonly columns: C;
   /** Model field → kind: the allow-list for `compileFilters`, `createFilterUrlCodec`, adapters. */
   readonly kinds: InferTableKinds<C, G>;
-  /** `columnFilters` → `ColumnFilter[]` (unknown columns and empty values are dropped). */
+  /**
+   * `columnFilters` → `ColumnFilter[]` (unknown columns and empty values are dropped). With
+   * `{ unknown: "report" | "refuse" }` the problems come back as in `compileFilters`: a column
+   * id the bridge doesn't know is `unknown_field`, a value its column can't read is
+   * `wrong_value` (paths `["columnFilters", i]`); an empty value (`undefined`, `""`, `[]`,
+   * `[ , ]`) is never a problem, just no filter.
+   */
+  toFilters<M extends UnknownMode>(
+    columnFilters: readonly TableColumnFilter[],
+    options: { unknown: M },
+  ): FilterOutcome<{ filters: FiltersRequest }, M>;
   toFilters(columnFilters: readonly TableColumnFilter[]): FiltersRequest;
   /** `ColumnFilter[]` → `columnFilters` (filters no column can show are dropped; first one per column wins). */
   fromFilters(filters: FiltersRequest): TableColumnFiltersState;
@@ -956,18 +1013,33 @@ export function createTableBridge<
     columns,
     kinds: kinds as InferTableKinds<C, G>,
 
-    toFilters: (columnFilters) => {
+    toFilters: ((
+      columnFilters: readonly TableColumnFilter[],
+      options?: { unknown: UnknownMode },
+    ) => {
       const filters: FiltersRequest = [];
-      for (const { id, value } of columnFilters) {
-        if (!Object.hasOwn(columns, id)) continue;
+      const problems: FilterProblem[] = [];
+      columnFilters.forEach(({ id, value }, i) => {
+        const path = ["columnFilters", i];
+        if (!Object.hasOwn(columns, id)) {
+          problems.push({ path, field: id, problem: "unknown_field" });
+          return;
+        }
 
         const spec = columns[id]!;
         const filter = spec.toFilter(value);
         if (filter) filters.push({ field: fieldById.get(id)!, filter });
-      }
+        else if (!isEmptyValue(value)) {
+          problems.push({ path, field: fieldById.get(id)!, problem: "wrong_value" });
+        }
+      });
 
-      return filters;
-    },
+      if (!options) return filters;
+
+      return shapeOutcome(options, { value: filters, problems, limit: null }, (value) => ({
+        filters: value,
+      }));
+    }) as TableBridge<C, G>["toFilters"],
 
     fromFilters: (filters) => {
       const seen = new Set<string>();

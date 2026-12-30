@@ -18,7 +18,7 @@
  *   `{ not: … }` — instead of `{ type, nodes }`;
  * - keys abbreviate (`field`→`f`, `operator`→`o`, `value`→`v`, `values`→`vs`,
  *   `from`→`fr`/`to`→`to`; date `unit`→`u`/`timeZone`→`tz`/`anchor`→`a`/`end`→`e`/
- *   `weekStartsOn`→`ws`);
+ *   `weekStartsOn`→`ws`; a `within` period's `last`→`l`, `this`→`th` (a unit code));
  * - operators and date units map to short codes ({@link OPERATOR_CODE},
  *   {@link UNIT_CODE}).
  *
@@ -40,6 +40,7 @@ import type {
   DateFilter,
   DatePreset,
   DateUnit,
+  DateWithin,
   EnumFilter,
   FieldFilter,
   FieldKind,
@@ -48,6 +49,24 @@ import type {
   FiltersRequest,
   NumberFilter,
   TextFilter,
+} from "./types.ts";
+import { OPERATORS_BY_KIND } from "./resource-metadata.ts";
+import {
+  checkListLimits,
+  isRecord,
+  checkTreeLimits,
+  compactChildren,
+  shapeOutcome,
+  type StrictRun,
+} from "./strict.ts";
+import type {
+  ColumnFilter,
+  FilterLimits,
+  FilterOutcome,
+  FilterPath,
+  FilterProblem,
+  StrictnessOptions,
+  UnknownMode,
 } from "./types.ts";
 import type {
   ArrayOperator,
@@ -106,6 +125,7 @@ export const OPERATOR_CODE: Record<AnyOperator, string> = {
   is: "is",
   before: "bf",
   after: "af",
+  within: "wi",
 };
 
 /**
@@ -127,6 +147,8 @@ export function operatorFromCode(code: string): AnyOperator | null {
       return "eq";
     case "ne":
       return "ne";
+    case "wi":
+      return "within";
     case "lt":
       return "lt";
     case "gt":
@@ -256,6 +278,10 @@ export type CompactLeaf = {
   a?: string;
   e?: string;
   ws?: number;
+  /** A `within` period's `last` (a count). */
+  l?: number;
+  /** A `within` period's `this` (a unit code). */
+  th?: string;
 };
 
 /** A compact and/or/not tree — connectives are a single key. */
@@ -270,6 +296,13 @@ export type CompactNode =
 function compactLeaf(field: string, filter: FieldFilter): CompactLeaf {
   const o = OPERATOR_CODE[filter.operator];
 
+  if (filter.kind === "date" && filter.operator === "within") {
+    const ws = filter.weekStartsOn !== undefined ? { ws: filter.weekStartsOn } : {};
+
+    return "last" in filter
+      ? { f: field, o, l: filter.last, u: UNIT_CODE[filter.unit], tz: filter.timeZone, ...ws }
+      : { f: field, o, th: UNIT_CODE[filter.this], tz: filter.timeZone, ...ws };
+  }
   if ("anchor" in filter) {
     return {
       f: field,
@@ -303,8 +336,6 @@ function compactNode(node: FilterNode): CompactNode {
 
 // ── decode (compact → model) — defensive; narrows by shape, no casts ─────────
 
-const isRecord = (x: unknown): x is Record<string, unknown> =>
-  typeof x === "object" && x !== null && !Array.isArray(x);
 const isString = (x: unknown): x is string => typeof x === "string";
 const isNumber = (x: unknown): x is number => typeof x === "number";
 const isStringOrNumber = (x: unknown): x is string | number =>
@@ -468,6 +499,8 @@ function dateFilter(o: string, x: Record<string, unknown>): DateFilter | null {
   const unary = asUnary(o);
   if (unary) return { kind: "date", operator: unary };
 
+  if (o === "within") return dateWithin(x);
+
   const preset = asDatePreset(o);
   if (!preset) return null;
 
@@ -482,6 +515,23 @@ function dateFilter(o: string, x: Record<string, unknown>): DateFilter | null {
   if (x.ws !== undefined) base.weekStartsOn = x.ws;
 
   return base;
+}
+
+function dateWithin(x: Record<string, unknown>): DateWithin | null {
+  if (!isString(x.tz)) return null;
+  if (x.ws !== undefined && !isNumber(x.ws)) return null;
+  const ws = x.ws !== undefined ? { weekStartsOn: x.ws } : {};
+
+  if (x.l !== undefined) {
+    const unit = isString(x.u) ? unitFromCode(x.u) : null;
+    if (!Number.isInteger(x.l) || (x.l as number) < 1 || !unit || x.th !== undefined) return null;
+
+    return { kind: "date", operator: "within", last: x.l as number, unit, timeZone: x.tz, ...ws };
+  }
+  const current = isString(x.th) ? unitFromCode(x.th) : null;
+  if (!current || x.u !== undefined) return null;
+
+  return { kind: "date", operator: "within", this: current, timeZone: x.tz, ...ws };
 }
 
 function expandLeaf(x: Record<string, unknown>, kind: FieldKind, o: string): FieldFilter | null {
@@ -501,41 +551,107 @@ function expandLeaf(x: Record<string, unknown>, kind: FieldKind, o: string): Fie
   }
 }
 
-function expandNode(x: unknown, kinds: FieldKindSpec, keepEmptyGroups: boolean): FilterNode | null {
-  if (!isRecord(x)) return null;
+type DecodeCtx = {
+  kinds: FieldKindSpec;
+  keepEmptyGroups: boolean;
+  problems: FilterProblem[];
+};
 
-  if (Array.isArray(x.and)) {
-    const nodes = x.and
-      .map((c) => expandNode(c, kinds, keepEmptyGroups))
-      .filter((n): n is FilterNode => n !== null);
+/** Decode one compact leaf, or record why it can't be (and drop it). */
+function expandCompactLeaf(
+  ctx: DecodeCtx,
+  x: Record<string, unknown>,
+  path: FilterPath,
+): ColumnFilter | null {
+  const problem = (field: string, kind: FilterProblem["problem"]): null => {
+    ctx.problems.push({ path, field, problem: kind });
+    return null;
+  };
+  if (!isString(x.f) || !isString(x.o)) return problem(isString(x.f) ? x.f : "", "wrong_value");
+  if (!Object.hasOwn(ctx.kinds, x.f)) return problem(x.f, "unknown_field");
 
-    return keepEmptyGroups || nodes.length > 0 ? { type: "and", nodes } : null;
+  const kind = ctx.kinds[x.f]!;
+  const operator = operatorFromCode(x.o);
+  if (!operator || !OPERATORS_BY_KIND[kind].includes(operator)) {
+    return problem(x.f, "wrong_operator");
   }
-  if (Array.isArray(x.or)) {
-    const nodes = x.or
-      .map((c) => expandNode(c, kinds, keepEmptyGroups))
+
+  const filter = expandLeaf(x, kind, operator);
+
+  return filter ? { field: x.f, filter } : problem(x.f, "wrong_value");
+}
+
+function expandNode(ctx: DecodeCtx, x: unknown, path: FilterPath): FilterNode | null {
+  if (!isRecord(x)) {
+    ctx.problems.push({ path, field: "", problem: "wrong_value" });
+    return null;
+  }
+
+  for (const type of ["and", "or"] as const) {
+    const list = x[type];
+    if (!Array.isArray(list)) continue;
+
+    const nodes = list
+      .map((c, i) => expandNode(ctx, c, [...path, type, i]))
       .filter((n): n is FilterNode => n !== null);
 
-    return keepEmptyGroups || nodes.length > 0 ? { type: "or", nodes } : null;
+    return ctx.keepEmptyGroups || nodes.length > 0 ? { type, nodes } : null;
   }
   if ("not" in x) {
-    const inner = expandNode(x.not, kinds, keepEmptyGroups);
+    const inner = expandNode(ctx, x.not, [...path, "not"]);
 
     return inner ? { type: "not", node: inner } : null;
   }
-  if (isString(x.f) && isString(x.o)) {
-    const kind = kinds[x.f];
-    if (!kind) return null;
 
-    const operator = operatorFromCode(x.o);
-    if (!operator) return null;
+  const leaf = expandCompactLeaf(ctx, x, path);
 
-    const filter = expandLeaf(x, kind, operator);
+  return leaf ? { type: "column", ...leaf } : null;
+}
 
-    return filter ? { type: "column", field: x.f, filter } : null;
-  }
+/** @internal The strict decode of a compact tree, unshaped. Limits are measured iteratively
+ * first; the recursive decode only runs on a tree within them. */
+function runExpandNode(input: {
+  compact: unknown;
+  kinds: FieldKindSpec;
+  keepEmptyGroups?: boolean;
+  limits?: FilterLimits;
+}): StrictRun<FilterNode | null> {
+  const limit = checkTreeLimits(input.compact, ["compact"], input.limits, compactChildren);
+  if (limit) return { value: null, problems: [], limit };
 
-  return null;
+  const ctx: DecodeCtx = {
+    kinds: input.kinds,
+    keepEmptyGroups: input.keepEmptyGroups ?? false,
+    problems: [],
+  };
+  const value = expandNode(ctx, input.compact, ["compact"]);
+
+  return { value, problems: ctx.problems, limit: null };
+}
+
+function runExpandFilters(input: {
+  compact: unknown;
+  kinds: FieldKindSpec;
+  limits?: FilterLimits;
+}): StrictRun<FiltersRequest> {
+  if (!Array.isArray(input.compact)) return { value: [], problems: [], limit: null };
+
+  const limit = checkListLimits(input.compact, ["compact"], input.limits);
+  if (limit) return { value: [], problems: [], limit };
+
+  const ctx: DecodeCtx = { kinds: input.kinds, keepEmptyGroups: false, problems: [] };
+  const filters: FiltersRequest = [];
+  input.compact.forEach((item, i) => {
+    const path: FilterPath = ["compact", i];
+    if (!isRecord(item)) {
+      ctx.problems.push({ path, field: "", problem: "wrong_value" });
+      return;
+    }
+    const leaf = expandCompactLeaf(ctx, item, path);
+    if (leaf) filters.push(leaf);
+  });
+
+  return { value: filters, problems: ctx.problems, limit: null };
 }
 
 // ── public surface ──────────────────────────────────────────────────────────
@@ -581,6 +697,13 @@ export function compactFilterNode(input: { node: FilterNode }): { compact: Compa
  * `vs` list with even one wrong-typed element counts as a bad value, so
  * `{ o: "iA", vs: ["1", 2] }` on a `number` field drops the whole leaf.
  *
+ * `unknown` / `limits` work as in `compileFilters`: `"report"` adds `dropped`
+ * (paths start at `["compact"]`, e.g. `["compact", "or", 0]`), `"refuse"` returns
+ * an error `Result`, and the tree is measured iteratively before decoding (past
+ * `MAX_FILTER_DEPTH` a plain call throws a `FilterLimitError`). A leaf on a field
+ * not in `kinds` is `unknown_field`, an unknown or kind-invalid operator code
+ * `wrong_operator`, a bad argument `wrong_value`.
+ *
  * @example
  * ```ts
  * import { expandFilterNode } from "@xtandard/lib/filters";
@@ -596,18 +719,37 @@ export function compactFilterNode(input: { node: FilterNode }): { compact: Compa
  * //   ] } }   ("secret" isn't in `kinds`, so it is dropped)
  *
  * expandFilterNode({ compact: { and: [] }, kinds }); // → { node: null }
+ * expandFilterNode({ compact: { f: "secret", o: "eq", v: "x" }, kinds, unknown: "refuse" });
+ * // → [null, [{ path: ["compact"], field: "secret", problem: "unknown_field" }]]
  * expandFilterNode({ compact: { and: [] }, kinds, keepEmptyGroups: true });
  * // → { node: { type: "and", nodes: [] } }
  * ```
  */
-export function expandFilterNode(input: {
-  compact: unknown;
-  kinds: FieldKindSpec;
-  keepEmptyGroups?: boolean;
-}): {
-  node: FilterNode | null;
-} {
-  return { node: expandNode(input.compact, input.kinds, input.keepEmptyGroups ?? false) };
+export function expandFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: { compact: unknown; kinds: FieldKindSpec; keepEmptyGroups?: boolean } & {
+    unknown: M;
+    limits?: L;
+  },
+): FilterOutcome<{ node: FilterNode | null }, M, L>;
+export function expandFilterNode<L extends FilterLimits | undefined>(
+  input: { compact: unknown; kinds: FieldKindSpec; keepEmptyGroups?: boolean } & {
+    unknown?: "drop";
+    limits: L;
+  },
+): FilterOutcome<{ node: FilterNode | null }, "drop", L>;
+export function expandFilterNode(
+  input: { compact: unknown; kinds: FieldKindSpec; keepEmptyGroups?: boolean } & {
+    unknown?: "drop";
+    limits?: undefined;
+  },
+): { node: FilterNode | null };
+export function expandFilterNode(
+  input: { compact: unknown; kinds: FieldKindSpec; keepEmptyGroups?: boolean } & StrictnessOptions,
+): unknown {
+  return shapeOutcome(input, runExpandNode(input), (node) => ({ node }));
 }
 
 /**
@@ -634,7 +776,8 @@ export function compactFilters(input: { filters: FiltersRequest }): { compact: C
 /**
  * Decode compact leaves back to a flat `FiltersRequest` (non-allow-listed /
  * malformed leaves are dropped), restoring `kind` from `kinds`. A non-array
- * `compact` decodes to `[]`.
+ * `compact` decodes to `[]`. Accepts `unknown` / `limits` like
+ * {@link expandFilterNode} (paths `["compact", i]`).
  *
  * @example
  * ```ts
@@ -651,26 +794,22 @@ export function compactFilters(input: { filters: FiltersRequest }): { compact: C
  * // → { filters: [{ field: "priority", filter: { kind: "number", operator: "between", from: 1, to: 3 } }] }
  * ```
  */
-export function expandFilters(input: { compact: unknown; kinds: FieldKindSpec }): {
-  filters: FiltersRequest;
-} {
-  if (!Array.isArray(input.compact)) return { filters: [] };
-
-  const filters: FiltersRequest = [];
-  for (const item of input.compact) {
-    if (!isRecord(item) || !isString(item.f) || !isString(item.o)) continue;
-
-    const kind = input.kinds[item.f];
-    if (!kind) continue;
-
-    const operator = operatorFromCode(item.o);
-    if (!operator) continue;
-
-    const filter = expandLeaf(item, kind, operator);
-    if (filter) filters.push({ field: item.f, filter });
-  }
-
-  return { filters };
+export function expandFilters<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: { compact: unknown; kinds: FieldKindSpec } & { unknown: M; limits?: L },
+): FilterOutcome<{ filters: FiltersRequest }, M, L>;
+export function expandFilters<L extends FilterLimits | undefined>(
+  input: { compact: unknown; kinds: FieldKindSpec } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ filters: FiltersRequest }, "drop", L>;
+export function expandFilters(
+  input: { compact: unknown; kinds: FieldKindSpec } & { unknown?: "drop"; limits?: undefined },
+): { filters: FiltersRequest };
+export function expandFilters(
+  input: { compact: unknown; kinds: FieldKindSpec } & StrictnessOptions,
+): unknown {
+  return shapeOutcome(input, runExpandFilters(input), (filters) => ({ filters }));
 }
 
 /** Bind a `field → kind` allow-list once and get encode/decode pairs — sugar for
@@ -708,7 +847,8 @@ export function createFilterUrlCodec(input: { kinds: FieldKindSpec; keepEmptyGro
 
   return {
     encodeNode: (node) => compactNode(node),
-    decodeNode: (compact) => expandNode(compact, input.kinds, keepEmptyGroups),
+    decodeNode: (compact) =>
+      expandFilterNode({ compact, kinds: input.kinds, keepEmptyGroups }).node,
     encodeFilters: (filters) => filters.map((c) => compactLeaf(c.field, c.filter)),
     decodeFilters: (compact) => expandFilters({ compact, kinds: input.kinds }).filters,
   };

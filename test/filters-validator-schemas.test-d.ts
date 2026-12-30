@@ -1,6 +1,6 @@
 /**
  * Compile-time drift guards for every ready-made schema subpath (`/valibot`,
- * `/zod`, `/arktype`, `/effect`, `/effect/v4`). Each schema's inferred OUTPUT must equal the
+ * `/zod`, `/arktype`, `/effect`, `/effect/v4`, `/typebox`). Each schema's inferred OUTPUT must equal the
  * `@xtandard/lib/filters` model type — so a model change that isn't mirrored in a
  * schema fails `tsc --noEmit` (via `bun run check`). Not run by the test runner.
  */
@@ -84,3 +84,17 @@ export type _ArkField = Expect<Equal<(typeof ArkFieldFilter)["infer"], FieldFilt
 export type _ArkRequest = Expect<Equal<(typeof ArkFiltersRequest)["infer"], FiltersRequest>>;
 export type _ArkNode = Expect<Equal<(typeof ArkFilterNode)["infer"], FilterNode>>;
 export type _ArkSort = Expect<Equal<(typeof ArkSort)["infer"], Sort>>;
+
+// ── typebox ──────────────────────────────────────────────────────────────────
+import type { Static } from "typebox";
+import type {
+  FieldFilterSchema as TypeBoxFieldFilter,
+  FilterNodeSchema as TypeBoxFilterNode,
+  FiltersRequestSchema as TypeBoxFiltersRequest,
+  SortSchema as TypeBoxSort,
+} from "../src/filters/schemas-typebox.ts";
+
+export type _TypeBoxField = Expect<Equal<Static<typeof TypeBoxFieldFilter>, FieldFilter>>;
+export type _TypeBoxRequest = Expect<Equal<Static<typeof TypeBoxFiltersRequest>, FiltersRequest>>;
+export type _TypeBoxNode = Expect<Equal<Static<typeof TypeBoxFilterNode>, FilterNode>>;
+export type _TypeBoxSort = Expect<Equal<Static<typeof TypeBoxSort>, Sort>>;

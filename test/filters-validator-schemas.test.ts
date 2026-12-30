@@ -4,15 +4,21 @@ import type { z } from "zod";
 import { Schema } from "effect";
 import { Schema as Schema4 } from "effect-v4";
 import { type } from "arktype";
+import type { TSchema } from "typebox";
+import { Value } from "typebox/value";
+import { Compile } from "typebox/compile";
 
 import type { ColumnFilter } from "../src/filters/types.ts";
+import { isWithinFilterDepth, MAX_FILTER_DEPTH } from "../src/filters/index.ts";
 import * as valibot from "../src/filters/schemas.ts";
 import * as zod from "../src/filters/schemas-zod.ts";
 import * as ark from "../src/filters/schemas-arktype.ts";
 import * as effect from "../src/filters/schemas-effect.ts";
 import * as effect4 from "../src/filters/schemas-effect-v4.ts";
+import * as typebox from "../src/filters/schemas-typebox.ts";
 
-// The ready-made schema subpaths (effect 3 and effect 4 both) export the same 13 names; every one of
+// The ready-made schema subpaths (effect 3 and effect 4 both; TypeBox both through `Value` and
+// a `Compile`d validator) export the same 13 names; every one of
 // them is exercised against every library below. Invalid inputs go through
 // each library's NON-throwing check (`safeParse` / `is` / `instanceof
 // type.errors`), so a schema that crashes (e.g. a `TypeError` from a bad
@@ -30,7 +36,18 @@ type AnyEffectSchema = Schema.Schema<unknown, unknown, never>;
 type AnyEffect4Schema = Schema4.Codec<unknown, unknown>;
 type AnyArkType = (input: unknown) => unknown;
 
-const libs: Record<"valibot" | "zod" | "effect" | "effect4" | "arktype", Lib> = {
+const typeboxSchema = (name: SchemaName) => typebox[name] as TSchema;
+const compiled = new Map<SchemaName, ReturnType<typeof Compile<TSchema>>>();
+const typeboxCompiled = (name: SchemaName) => {
+  let validator = compiled.get(name);
+  if (!validator) compiled.set(name, (validator = Compile(typeboxSchema(name))));
+  return validator;
+};
+
+const libs: Record<
+  "valibot" | "zod" | "effect" | "effect4" | "arktype" | "typebox" | "typeboxCompiled",
+  Lib
+> = {
   valibot: {
     parse: (name, input) => v.parse(valibot[name] as v.GenericSchema, input),
     accepts: (name, input) => v.safeParse(valibot[name] as v.GenericSchema, input).success,
@@ -55,6 +72,14 @@ const libs: Record<"valibot" | "zod" | "effect" | "effect4" | "arktype", Lib> = 
     },
     accepts: (name, input) => !((ark[name] as unknown as AnyArkType)(input) instanceof type.errors),
   },
+  typebox: {
+    parse: (name, input) => Value.Parse(typeboxSchema(name), input),
+    accepts: (name, input) => Value.Check(typeboxSchema(name), input),
+  },
+  typeboxCompiled: {
+    parse: (name, input) => typeboxCompiled(name).Parse(input),
+    accepts: (name, input) => typeboxCompiled(name).Check(input),
+  },
 };
 
 const preset = {
@@ -64,6 +89,15 @@ const preset = {
   timeZone: "America/Los_Angeles",
   anchor: "2026-02-01T00:00:00",
 } as const;
+
+const lastWeek = {
+  kind: "date",
+  operator: "within",
+  last: 7,
+  unit: "day",
+  timeZone: "America/Bogota",
+} as const;
+const thisMonth = { kind: "date", operator: "within", this: "month", timeZone: "UTC" } as const;
 
 const leaf = (field: string, filter: unknown) => ({ type: "column", field, filter });
 const openLeaf = leaf("status", { kind: "enum", operator: "eq", value: "open" });
@@ -149,9 +183,27 @@ const fixtures: Record<SchemaName, { valid: unknown[]; invalid: unknown[] }> = {
       { ...preset, operator: "eq" },
     ],
   },
+  DateWithinSchema: {
+    valid: [lastWeek, thisMonth, { ...thisMonth, this: "week", weekStartsOn: 1 }],
+    invalid: [
+      { ...lastWeek, last: 0 },
+      { ...lastWeek, last: 1.5 },
+      { ...lastWeek, last: "7" },
+      { ...lastWeek, unit: "fortnight" },
+      { ...lastWeek, timeZone: "Mars/Olympus" },
+      { kind: "date", operator: "within", unit: "day", timeZone: "UTC" }, // neither last nor this
+      { ...thisMonth, this: "fortnight" },
+      { ...thisMonth, weekStartsOn: 7 },
+      { ...thisMonth, operator: "is" },
+    ],
+  },
   DateFilterSchema: {
-    valid: [preset, { kind: "date", operator: "isNull" }],
-    invalid: [{ kind: "date", operator: "eq", value: "2026-02-01" }, { kind: "date" }],
+    valid: [preset, lastWeek, thisMonth, { kind: "date", operator: "isNull" }],
+    invalid: [
+      { kind: "date", operator: "eq", value: "2026-02-01" },
+      { kind: "date" },
+      { ...lastWeek, last: -1 },
+    ],
   },
   ArrayFilterSchema: {
     valid: [
@@ -226,6 +278,11 @@ const fixtures: Record<SchemaName, { valid: unknown[]; invalid: unknown[] }> = {
       { type: "not" },
       { type: "xor", nodes: [] },
       leaf("name", { kind: "text", operator: "lt", value: "a" }),
+      // a refinement (IANA time zone) failing inside the recursive tree
+      {
+        type: "and",
+        nodes: [openLeaf, leaf("createdAt", { ...preset, timeZone: "Mars/Olympus" })],
+      },
       // an invalid leaf three levels down
       {
         type: "or",
@@ -290,4 +347,46 @@ test("every library exports exactly the same schema names", () => {
   expect(names(effect)).toEqual(names(valibot));
   expect(names(effect4)).toEqual(names(valibot));
   expect(names(ark)).toEqual(names(valibot));
+  expect(names(typebox)).toEqual(names(valibot));
+});
+
+describe("FilterNodeSchema refuses a hostile depth before recursing", () => {
+  let deep: unknown = {
+    type: "column",
+    field: "a",
+    filter: { kind: "boolean", operator: "isNull" },
+  };
+  for (let i = 0; i < 5000; i += 1) deep = { type: "not", node: deep };
+  let ok: unknown = { type: "column", field: "a", filter: { kind: "boolean", operator: "isNull" } };
+  for (let i = 0; i < MAX_FILTER_DEPTH - 1; i += 1) ok = { type: "not", node: ok };
+
+  test("valibot / zod: a validation issue, not a stack overflow", () => {
+    expect(v.safeParse(valibot.FilterNodeSchema, deep).issues?.[0]?.message).toBe(
+      "a filter nested at most 100 levels",
+    );
+    expect(zod.FilterNodeSchema.safeParse(deep).error?.issues[0]?.message).toBe(
+      "a filter nested at most 100 levels",
+    );
+    expect(v.safeParse(valibot.FilterNodeSchema, ok).success).toBe(true);
+    expect(zod.FilterNodeSchema.safeParse(ok).success).toBe(true);
+  });
+
+  test("effect 3 / 4: decoding fails (the depth check runs on decode)", () => {
+    expect(Schema.decodeUnknownEither(effect.FilterNodeSchema)(deep)._tag).toBe("Left");
+    expect(() => Schema4.decodeUnknownSync(effect4.FilterNodeSchema)(deep)).toThrow(
+      "a filter nested at most 100 levels",
+    );
+    expect(Schema.decodeUnknownEither(effect.FilterNodeSchema)(ok)._tag).toBe("Right");
+    expect(Schema4.decodeUnknownSync(effect4.FilterNodeSchema)(ok)).toEqual(ok);
+  });
+
+  test("arktype / typebox: isWithinFilterDepth is the documented pre-check", () => {
+    expect(isWithinFilterDepth(deep)).toBe(false);
+    expect(isWithinFilterDepth(ok)).toBe(true);
+    // the pattern the docs give: check the depth, then validate
+    const parse = (input: unknown) =>
+      isWithinFilterDepth(input) ? Value.Parse(typebox.FilterNodeSchema, input) : null;
+    expect(parse(deep)).toBeNull();
+    expect(parse(ok)).toEqual(ok);
+  });
 });

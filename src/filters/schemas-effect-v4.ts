@@ -26,6 +26,7 @@
 import { Schema, Struct } from "effect-v4";
 
 import type { FilterNode } from "./types.ts";
+import { FILTER_DEPTH_MESSAGE, isWithinFilterDepth } from "./strict.ts";
 import { DATE_UNITS, isIanaTimeZone, isPlainDateTimeString } from "./refine.ts";
 import {
   ARRAY_COL_OPERATORS,
@@ -208,9 +209,45 @@ export const DatePresetSchema = struct({
   ),
 });
 
+const WeekStartsOn = Schema.optionalKey(
+  Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 6 })),
+);
+const DateWithinLast = struct({
+  kind: Schema.Literal("date"),
+  operator: Schema.Literal("within"),
+  last: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
+  unit: lit(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+const DateWithinThis = struct({
+  kind: Schema.Literal("date"),
+  operator: Schema.Literal("within"),
+  this: lit(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import { Schema } from "effect";
+ * import { DateWithinSchema } from "@xtandard/lib/filters/effect/v4";
+ *
+ * Schema.is(DateWithinSchema)({ kind: "date", operator: "within", this: "week", timeZone: "UTC" }); // → true
+ * Schema.is(DateWithinSchema)({ kind: "date", operator: "within", last: 0, unit: "day", timeZone: "UTC" }); // → false
+ * ```
+ */
+export const DateWithinSchema = Schema.Union([DateWithinLast, DateWithinThis]);
+
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -226,6 +263,8 @@ export const DatePresetSchema = struct({
  */
 export const DateFilterSchema = Schema.Union([
   DatePresetSchema,
+  DateWithinLast,
+  DateWithinThis,
   struct({ kind: Schema.Literal("date"), operator: lit(UNARY_OPERATORS) }),
 ]);
 
@@ -362,9 +401,20 @@ export const SortItemSchema = struct({
  */
 export const SortSchema = arr(SortItemSchema);
 
+const FilterNodeTree: Schema.Codec<FilterNode> = Schema.Union([
+  struct({ type: Schema.Literal("column"), field: Schema.String, filter: FieldFilterSchema }),
+  struct({ type: Schema.Literal("and"), nodes: arr(Schema.suspend(() => FilterNodeTree)) }),
+  struct({ type: Schema.Literal("or"), nodes: arr(Schema.suspend(() => FilterNodeTree)) }),
+  struct({ type: Schema.Literal("not"), node: Schema.suspend(() => FilterNodeTree) }),
+]);
+
+// Measured iteratively first: past MAX_FILTER_DEPTH the recursive tree never runs. The cast
+// only restates the encoded side, the same `FilterNode` shape (`decodeTo` types it `unknown`).
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), annotated for recursion
  * via `Schema.suspend`.
+ * A tree nested deeper than `MAX_FILTER_DEPTH` (100) levels fails validation
+ * before the recursive part runs, so a hostile body can't overflow the stack.
  *
  * @example
  * ```ts
@@ -387,9 +437,6 @@ export const SortSchema = arr(SortItemSchema);
  * // → false (unknown connective)
  * ```
  */
-export const FilterNodeSchema: Schema.Codec<FilterNode> = Schema.Union([
-  struct({ type: Schema.Literal("column"), field: Schema.String, filter: FieldFilterSchema }),
-  struct({ type: Schema.Literal("and"), nodes: arr(Schema.suspend(() => FilterNodeSchema)) }),
-  struct({ type: Schema.Literal("or"), nodes: arr(Schema.suspend(() => FilterNodeSchema)) }),
-  struct({ type: Schema.Literal("not"), node: Schema.suspend(() => FilterNodeSchema) }),
-]);
+export const FilterNodeSchema: Schema.Codec<FilterNode> = Schema.Unknown.check(
+  Schema.makeFilter((x) => isWithinFilterDepth(x) || FILTER_DEPTH_MESSAGE),
+).pipe(Schema.decodeTo(FilterNodeTree)) as unknown as Schema.Codec<FilterNode>;

@@ -1,4 +1,26 @@
-import { compileFilterNode, compileFilters, type DateFilterResolver } from "./compile.ts";
+import {
+  runCompileFilterNode,
+  runCompileFilters,
+  type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
+} from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type {
+  AnyConditionCall,
+  FilterLimits,
+  FilterOutcome,
+  StrictnessOptions,
+  UnknownMode,
+} from "./types.ts";
+import {
+  compileSpecOf,
+  conditionCall,
+  conditionFor,
+  conditionsOf,
+  makeConditionField,
+  type ConditionFieldOf,
+} from "./condition.ts";
 import type { ColumnFilter, CompiledCond, CompiledWhere, FieldKind, FilterNode } from "./types.ts";
 
 /** One allow-listed field: its filter kind plus the Prisma model field name it reads. */
@@ -117,6 +139,38 @@ export const booleanField = make("boolean");
  * ```
  */
 export const arrayField = make("array");
+
+/** A condition field (see {@link conditionField}): kind, allowed operators and its `where`. */
+export type PrismaConditionFieldSpec = ConditionFieldOf<PrismaWhere, []>;
+
+/**
+ * Allow-list a public field whose condition is **computed**, not one field: `where` receives the
+ * operator and the value and answers with a Prisma `where` object, typically a relation filter
+ * (`some`/`none`/`every`). It works like any field: inside `not`/`and`/`or`, with `unknown` (an operator
+ * outside `operators` is `wrong_operator`, in every mode) and with `describeColumnFilter`. `where`
+ * gets the condition as the compiler lowered it (`between` → `gte` + `lte`, a `date` preset →
+ * `gte` + `lt` with resolved `Date`s), typed from `kind` and `operators`.
+ *
+ * @example
+ * ```ts
+ * import { buildWhere, conditionField } from "@xtandard/lib/filters/prisma";
+ *
+ * const spec = {
+ *   hasOpenReport: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }) =>
+ *       value ? { reports: { some: { open: true } } } : { reports: { none: { open: true } } },
+ *   }),
+ * };
+ * buildWhere({
+ *   spec,
+ *   filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: false } }],
+ * });
+ * // → { where: { reports: { none: { open: true } } } }
+ * ```
+ */
+export const conditionField = makeConditionField<PrismaWhere, []>();
 
 // Reduce a SQL LIKE pattern to a Prisma string filter, if possible. Returns
 // `null` for patterns Prisma's `where` can't express (internal `%`, any `_`).
@@ -244,10 +298,16 @@ function condWhere(cond: CompiledCond): unknown {
 export function toPrismaWhere(input: {
   where: CompiledWhere | null;
   fields: Record<string, string>;
+  /** Condition fields' `where`s (see `conditionField`); a field here wins over `fields`. */
+  conditions?: Record<string, (call: AnyConditionCall) => PrismaWhere>;
 }): PrismaWhere | undefined {
+  assertCompiledDepth(input.where, "toPrismaWhere");
   const render = (node: CompiledWhere): PrismaWhere | undefined => {
     switch (node.type) {
       case "cond": {
+        const condition = conditionFor(input.conditions, node.cond.field);
+        if (condition) return condition(conditionCall(node.cond));
+
         const name = input.fields[node.cond.field];
 
         return name === undefined ? undefined : { [name]: condWhere(node.cond) };
@@ -270,10 +330,12 @@ export function toPrismaWhere(input: {
   return input.where ? render(input.where) : undefined;
 }
 
-const fieldsOf = (spec: PrismaFilterSpec): Record<string, string> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.field]));
-const kindsOf = (spec: PrismaFilterSpec): Record<string, FieldKind> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.kind]));
+const fieldsOf = (
+  spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(spec).flatMap(([f, s]) => ("field" in s ? [[f, s.field]] : [])),
+  );
 
 /**
  * Compile a flat, AND-combined list of column filters into a Prisma `where` object. Only fields
@@ -294,18 +356,59 @@ const kindsOf = (spec: PrismaFilterSpec): Record<string, FieldKind> =>
  * // in an app: await prisma.task.findMany({ where });
  * ```
  */
-export function buildWhere(input: {
-  spec: PrismaFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { where: PrismaWhere | undefined } {
-  const { where } = compileFilters({
-    spec: kindsOf(input.spec),
+export function buildWhere<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, M, L>;
+export function buildWhere<L extends FilterLimits | undefined>(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, "drop", L>;
+export function buildWhere(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: PrismaWhere | undefined };
+export function buildWhere(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
-  return { where: toPrismaWhere({ where, fields: fieldsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toPrismaWhere({
+      where,
+      fields: fieldsOf(input.spec),
+      conditions: conditionsOf<PrismaWhere, []>(input.spec),
+    }),
+  }));
 }
 
 /**
@@ -324,16 +427,60 @@ export function buildWhere(input: {
  * // where → { OR: [{ name: { equals: "Rent" } }, { NOT: { amount: { lt: 0 } } }] }
  * ```
  */
-export function buildFilterNode(input: {
-  spec: PrismaFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { where: PrismaWhere | undefined } {
-  const { where } = compileFilterNode({
-    spec: kindsOf(input.spec),
+export function buildFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, M, L>;
+export function buildFilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, "drop", L>;
+export function buildFilterNode(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: PrismaWhere | undefined };
+export function buildFilterNode(
+  input: {
+    spec: Record<string, PrismaFieldSpec | PrismaConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
-  return { where: toPrismaWhere({ where, fields: fieldsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toPrismaWhere({
+      where,
+      fields: fieldsOf(input.spec),
+      conditions: conditionsOf<PrismaWhere, []>(input.spec),
+    }),
+  }));
 }

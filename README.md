@@ -46,64 +46,65 @@ Release process notes live in [docs/RELEASING.md](./docs/RELEASING.md).
 
 ## Entry Points
 
-| Import                                 | Description                                              | Dependencies                        |
-| -------------------------------------- | -------------------------------------------------------- | ----------------------------------- |
-| `@xtandard/lib`                        | Core utilities (isomorphic, zero deps)                   | none                                |
-| `@xtandard/lib/interval`               | Generic `Interval<T>` (Guava Range)                      | none                                |
-| `@xtandard/lib/dinero`                 | Money intervals (`Interval` of money)                    | `dinero.js`                         |
-| `@xtandard/lib/decimal`                | Exact-decimal intervals (decimal.js)                     | `decimal.js`                        |
-| `@xtandard/lib/big`                    | Exact-decimal intervals (big.js)                         | `big.js`                            |
-| `@xtandard/lib/bignumber`              | Exact-decimal intervals (bignumber.js)                   | `bignumber.js`                      |
-| `@xtandard/lib/fraction`               | Exact-rational intervals (fraction.js)                   | `fraction.js`                       |
-| `@xtandard/lib/semver`                 | Semantic-version range intervals                         | `semver`                            |
-| `@xtandard/lib/ip`                     | IPv4/IPv6 address & CIDR intervals                       | `ipaddr.js`                         |
-| `@xtandard/lib/pagination`             | Pagination + keyset helpers                              | none                                |
-| `@xtandard/lib/pagination/drizzle`     | Drizzle adapter for pagination keysets                   | `drizzle-orm`                       |
-| `@xtandard/lib/pagination/drizzle-rqb` | Drizzle RQB v2 keyset (`where`/`orderBy` objects)        | none                                |
-| `@xtandard/lib/pagination/kysely`      | Kysely adapter for pagination keysets                    | `kysely`                            |
-| `@xtandard/lib/pagination/knex`        | Knex adapter for pagination keysets                      | none                                |
-| `@xtandard/lib/pagination/sql-tag`     | Bun.sql / postgres.js keyset fragments                   | none                                |
-| `@xtandard/lib/pagination/mongo`       | Mongo/Mongoose adapter for keysets                       | none                                |
-| `@xtandard/lib/pagination/prisma`      | Prisma adapter for pagination keysets                    | none                                |
-| `@xtandard/lib/filters`                | Filter model (types) + portable compiler + sort/describe | none                                |
-| `@xtandard/lib/filters/valibot`        | Ready-made valibot schemas for the model                 | `valibot`, `@js-temporal/polyfill`  |
-| `@xtandard/lib/filters/zod`            | Ready-made Zod schemas for the model                     | `zod`, `@js-temporal/polyfill`      |
-| `@xtandard/lib/filters/arktype`        | Ready-made ArkType schemas for the model                 | `arktype`, `@js-temporal/polyfill`  |
-| `@xtandard/lib/filters/effect`         | Ready-made Effect schemas for the model (effect 3)       | `effect` 3, `@js-temporal/polyfill` |
-| `@xtandard/lib/filters/effect/v4`      | Ready-made Effect schemas for the model (effect 4)       | `effect` 4, `@js-temporal/polyfill` |
-| `@xtandard/lib/filters/drizzle`        | Drizzle WHERE builder + keyset from filters              | `drizzle-orm`                       |
-| `@xtandard/lib/filters/drizzle-rqb`    | Drizzle RQB v2 `where` object from filters (`db.query`)  | none                                |
-| `@xtandard/lib/filters/kysely`         | Kysely WHERE builder from filters                        | `kysely`                            |
-| `@xtandard/lib/filters/knex`           | Knex raw-SQL WHERE builder from filters                  | none                                |
-| `@xtandard/lib/filters/sql-tag`        | Bun.sql / postgres.js fragments from filters             | none                                |
-| `@xtandard/lib/filters/mongo`          | Mongo filter object from filters                         | none                                |
-| `@xtandard/lib/filters/prisma`         | Prisma `where` object from filters                       | none                                |
-| `@xtandard/lib/filters/memory`         | In-memory predicate, comparator + array pagination       | none                                |
-| `@xtandard/lib/filters/tanstack-table` | TanStack Table state ⇄ filters, sort, pagination         | none                                |
-| `@xtandard/lib/filters/postgrest`      | PostgREST / Supabase query params from filters           | none                                |
-| `@xtandard/lib/filters/elasticsearch`  | Elasticsearch / OpenSearch Query DSL from filters        | none                                |
-| `@xtandard/lib/policy`                 | Authorization rule combinators (`and`/`or`/`within`/…)   | none                                |
-| `@xtandard/lib/policy/temporal`        | `within` for Temporal values and ISO durations           | `@js-temporal/polyfill`             |
-| `@xtandard/lib/policy/permix`          | Roles + assignable permissions → typed permix `Ability`  | `permix`                            |
-| `@xtandard/lib/policy/rebac`           | Relationship (ReBAC) schema + checker, storage injected  | none                                |
-| `@xtandard/lib/web`                    | Browser/FormData utilities                               | `up-fetch`                          |
-| `@xtandard/lib/tanstack`               | nuqs-style URL query state (TanStack Router)             | `react`, `@tanstack/react-router`   |
-| `@xtandard/lib/tanstack/server`        | Framework-free parsers/serializer/loader                 | none                                |
-| `@xtandard/lib/tanstack/testing`       | Headless testing adapter (no router)                     | `react`                             |
-| `@xtandard/lib/tanstack/temporal`      | Temporal-kind URL parsers                                | `@js-temporal/polyfill`, `valibot`  |
-| `@xtandard/lib/tanstack/rison`         | Rison value codec for `parseAsCodec`                     | `@effective/rison`, `valibot`       |
-| `@xtandard/lib/ulid`                   | Prefixed ULID generation + helpers                       | `ulid`                              |
-| `@xtandard/lib/temporal`               | Date/time/duration + Temporal intervals                  | `@js-temporal/polyfill`             |
-| `@xtandard/lib/dataloader`             | DataLoader factory                                       | `dataloader`                        |
-| `@xtandard/lib/unstorage`              | Cache helpers with unstorage                             | `unstorage`, `ohash`                |
-| `@xtandard/lib/valibot`                | `TimeZone`, duration & Temporal schemas (valibot)        | `valibot`, `@js-temporal/polyfill`  |
-| `@xtandard/lib/zod`                    | Branded `TimeZone` schema (Zod)                          | `zod`                               |
-| `@xtandard/lib/arktype`                | Branded `TimeZone` schema (ArkType)                      | `arktype`                           |
-| `@xtandard/lib/effect`                 | Branded `TimeZone` schema (effect 3)                     | `effect` 3                          |
-| `@xtandard/lib/effect/v4`              | Branded `TimeZone` schema (effect 4)                     | `effect` 4                          |
-| `@xtandard/lib/sonner`                 | Toast streaming for iterables                            | `sonner`, `react`                   |
-| `@xtandard/lib/react`                  | React hooks + components                                 | `react`, `@tanstack/react-query`    |
-| `@xtandard/lib/react/flow`             | `When` / `Unless` / `Switch` / `Match`                   | `react`                             |
+| Import                                 | Description                                              | Dependencies                         |
+| -------------------------------------- | -------------------------------------------------------- | ------------------------------------ |
+| `@xtandard/lib`                        | Core utilities (isomorphic, zero deps)                   | none                                 |
+| `@xtandard/lib/interval`               | Generic `Interval<T>` (Guava Range)                      | none                                 |
+| `@xtandard/lib/dinero`                 | Money intervals (`Interval` of money)                    | `dinero.js`                          |
+| `@xtandard/lib/decimal`                | Exact-decimal intervals (decimal.js)                     | `decimal.js`                         |
+| `@xtandard/lib/big`                    | Exact-decimal intervals (big.js)                         | `big.js`                             |
+| `@xtandard/lib/bignumber`              | Exact-decimal intervals (bignumber.js)                   | `bignumber.js`                       |
+| `@xtandard/lib/fraction`               | Exact-rational intervals (fraction.js)                   | `fraction.js`                        |
+| `@xtandard/lib/semver`                 | Semantic-version range intervals                         | `semver`                             |
+| `@xtandard/lib/ip`                     | IPv4/IPv6 address & CIDR intervals                       | `ipaddr.js`                          |
+| `@xtandard/lib/pagination`             | Pagination + keyset helpers                              | none                                 |
+| `@xtandard/lib/pagination/drizzle`     | Drizzle adapter for pagination keysets                   | `drizzle-orm`                        |
+| `@xtandard/lib/pagination/drizzle-rqb` | Drizzle RQB v2 keyset (`where`/`orderBy` objects)        | none                                 |
+| `@xtandard/lib/pagination/kysely`      | Kysely adapter for pagination keysets                    | `kysely`                             |
+| `@xtandard/lib/pagination/knex`        | Knex adapter for pagination keysets                      | none                                 |
+| `@xtandard/lib/pagination/sql-tag`     | Bun.sql / postgres.js keyset fragments                   | none                                 |
+| `@xtandard/lib/pagination/mongo`       | Mongo/Mongoose adapter for keysets                       | none                                 |
+| `@xtandard/lib/pagination/prisma`      | Prisma adapter for pagination keysets                    | none                                 |
+| `@xtandard/lib/filters`                | Filter model (types) + portable compiler + sort/describe | none                                 |
+| `@xtandard/lib/filters/valibot`        | Ready-made valibot schemas for the model                 | `valibot`, `@js-temporal/polyfill`   |
+| `@xtandard/lib/filters/zod`            | Ready-made Zod schemas for the model                     | `zod`, `@js-temporal/polyfill`       |
+| `@xtandard/lib/filters/arktype`        | Ready-made ArkType schemas for the model                 | `arktype`, `@js-temporal/polyfill`   |
+| `@xtandard/lib/filters/effect`         | Ready-made Effect schemas for the model (effect 3)       | `effect` 3, `@js-temporal/polyfill`  |
+| `@xtandard/lib/filters/effect/v4`      | Ready-made Effect schemas for the model (effect 4)       | `effect` 4, `@js-temporal/polyfill`  |
+| `@xtandard/lib/filters/typebox`        | Ready-made TypeBox schemas for the model                 | `typebox` 1, `@js-temporal/polyfill` |
+| `@xtandard/lib/filters/drizzle`        | Drizzle WHERE builder + keyset from filters              | `drizzle-orm`                        |
+| `@xtandard/lib/filters/drizzle-rqb`    | Drizzle RQB v2 `where` object from filters (`db.query`)  | none                                 |
+| `@xtandard/lib/filters/kysely`         | Kysely WHERE builder from filters                        | `kysely`                             |
+| `@xtandard/lib/filters/knex`           | Knex raw-SQL WHERE builder from filters                  | none                                 |
+| `@xtandard/lib/filters/sql-tag`        | Bun.sql / postgres.js fragments from filters             | none                                 |
+| `@xtandard/lib/filters/mongo`          | Mongo filter object from filters                         | none                                 |
+| `@xtandard/lib/filters/prisma`         | Prisma `where` object from filters                       | none                                 |
+| `@xtandard/lib/filters/memory`         | In-memory predicate, comparator + array pagination       | none                                 |
+| `@xtandard/lib/filters/tanstack-table` | TanStack Table state ⇄ filters, sort, pagination         | none                                 |
+| `@xtandard/lib/filters/postgrest`      | PostgREST / Supabase query params from filters           | none                                 |
+| `@xtandard/lib/filters/elasticsearch`  | Elasticsearch / OpenSearch Query DSL from filters        | none                                 |
+| `@xtandard/lib/policy`                 | Authorization rule combinators (`and`/`or`/`within`/…)   | none                                 |
+| `@xtandard/lib/policy/temporal`        | `within` for Temporal values and ISO durations           | `@js-temporal/polyfill`              |
+| `@xtandard/lib/policy/permix`          | Roles + assignable permissions → typed permix `Ability`  | `permix`                             |
+| `@xtandard/lib/policy/rebac`           | Relationship (ReBAC) schema + checker, storage injected  | none                                 |
+| `@xtandard/lib/web`                    | Browser/FormData utilities                               | `up-fetch`                           |
+| `@xtandard/lib/tanstack`               | nuqs-style URL query state (TanStack Router)             | `react`, `@tanstack/react-router`    |
+| `@xtandard/lib/tanstack/server`        | Framework-free parsers/serializer/loader                 | none                                 |
+| `@xtandard/lib/tanstack/testing`       | Headless testing adapter (no router)                     | `react`                              |
+| `@xtandard/lib/tanstack/temporal`      | Temporal-kind URL parsers                                | `@js-temporal/polyfill`, `valibot`   |
+| `@xtandard/lib/tanstack/rison`         | Rison value codec for `parseAsCodec`                     | `@effective/rison`, `valibot`        |
+| `@xtandard/lib/ulid`                   | Prefixed ULID generation + helpers                       | `ulid`                               |
+| `@xtandard/lib/temporal`               | Date/time/duration + Temporal intervals                  | `@js-temporal/polyfill`              |
+| `@xtandard/lib/dataloader`             | DataLoader factory                                       | `dataloader`                         |
+| `@xtandard/lib/unstorage`              | Cache helpers with unstorage                             | `unstorage`, `ohash`                 |
+| `@xtandard/lib/valibot`                | `TimeZone`, duration & Temporal schemas (valibot)        | `valibot`, `@js-temporal/polyfill`   |
+| `@xtandard/lib/zod`                    | Branded `TimeZone` schema (Zod)                          | `zod`                                |
+| `@xtandard/lib/arktype`                | Branded `TimeZone` schema (ArkType)                      | `arktype`                            |
+| `@xtandard/lib/effect`                 | Branded `TimeZone` schema (effect 3)                     | `effect` 3                           |
+| `@xtandard/lib/effect/v4`              | Branded `TimeZone` schema (effect 4)                     | `effect` 4                           |
+| `@xtandard/lib/sonner`                 | Toast streaming for iterables                            | `sonner`, `react`                    |
+| `@xtandard/lib/react`                  | React hooks + components                                 | `react`, `@tanstack/react-query`     |
+| `@xtandard/lib/react/flow`             | `When` / `Unless` / `Switch` / `Match`                   | `react`                              |
 
 Sub-entry dependencies are **optional peer deps** — only install what you use.
 
@@ -496,10 +497,10 @@ One typed filter system spanning frontend ↔ API ↔ any query builder, built l
   **driver-free**: the model is plain TS types (a two-level discriminated union —
   `kind` × Drizzle-aligned `operator`), and `compileFilters({ spec, filters,
 resolveDate })` lowers a request to a **portable `CompiledWhere` AST**. Validate
-  the request with whatever you use (valibot/zod/arktype/effect/…) — the core
+  the request with whatever you use (valibot/zod/arktype/effect/typebox/…) — the core
   never imports one.
-- **Validation (optional):** ready-made schemas for **valibot, Zod, ArkType, and
-  Effect** at `@xtandard/lib/filters/{valibot,zod,arktype,effect}` that validate
+- **Validation (optional):** ready-made schemas for **valibot, Zod, ArkType,
+  Effect, and TypeBox** at `@xtandard/lib/filters/{valibot,zod,arktype,effect,typebox}` that validate
   into the model types (a `*.test-d.ts` asserts each one has no drift); on
   effect 4 import `@xtandard/lib/filters/effect/v4`. Or bring your own Standard
   Schema.
@@ -512,8 +513,21 @@ resolveDate })` lowers a request to a **portable `CompiledWhere` AST**. Validate
   `@xtandard/lib/filters/postgrest` renders PostgREST / Supabase query params
   and `@xtandard/lib/filters/elasticsearch` an Elasticsearch / OpenSearch Query
   DSL clause (both with sort + keyset helpers).
+- **Strictness + limits:** every compile call takes `unknown: "drop" | "report" |
+"refuse"` (default `"drop"`, the old silent behaviour) and `limits: { depth,
+conditions, values }`; `"refuse"` returns a `Result` naming each unknown field /
+  wrong kind / wrong operator / wrong value, so a typo never widens a query to
+  every row. Use it for user-facing filters. Depth is always capped (100), checked
+  without recursion.
+- **Condition fields:** `conditionField({ kind, operators, where })` declares a field
+  whose condition is computed (an `exists (…)` semi-join, a rule, a relation filter):
+  `where` gets the operator and value and answers with the adapter's own expression
+  (drizzle, kysely, knex, sql-tag, memory, mongo, prisma, drizzle-rqb v2, elasticsearch).
 - The **`date` kind is injected** — its DST-aware `resolveDate` (→ `[gte, lt)`)
   and chip-label `describeDate` are passed in, so no date library is bundled.
+- **Periods that move:** `{ operator: "within", last: 7, unit: "day" }` /
+  `{ operator: "within", this: "month" }` are resolved at compile time by an injected
+  `resolvePeriod` against the caller's clock (`now`), so a saved view never grows old.
 - **TanStack Table** (`@xtandard/lib/filters/tanstack-table`, zero deps, v8 and
   v9): a per-column spec converts `columnFilters` / `globalFilter` / `sorting` /
   `pagination` to and from the model, so a `manual*` table is filtered, sorted
@@ -534,23 +548,24 @@ const { where } = buildWhere({ spec, filters, resolveDate }); // resolveDate inj
 db.select().from(t).where(where);
 ```
 
-| Import                                               | Export                                                                                                      | Source                                |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `@xtandard/lib/filters`                              | model **types** (`FieldFilter`/`ColumnFilter`/`FilterNode`/`DatePreset`/…)                                  | [src](./src/filters/types.ts)         |
-| `@xtandard/lib/filters`                              | `compileFilters`/`compileFilterNode` → `CompiledWhere` (+ `DateFilterResolver`)                             | [src](./src/filters/compile.ts)       |
-| `@xtandard/lib/filters`                              | `*_OPERATORS` / `OPERATORS_BY_KIND` / `parseSortParam` / `describeFieldFilter` / `ResourceMetadata`         | [src](./src/filters/)                 |
-| `@xtandard/lib/filters/{valibot,zod,arktype,effect}` | `FieldFilterSchema` / `FiltersRequestSchema` / `FilterNodeSchema` / `SortSchema` (same names per validator) | [src](./src/filters/)                 |
-| `@xtandard/lib/filters/drizzle`                      | `buildWhere`/`buildFilterNode`, `dateField`/…, `buildOrderBy`, `createDrizzleKeyset`                        | [src](./src/filters/drizzle/)         |
-| `@xtandard/lib/filters/drizzle-rqb`                  | `buildWhere`/`buildFilterNode` → RQB v2 `where` object (`db.query`), `dateField`/…                          | [src](./src/filters/drizzle-rqb.ts)   |
-| `@xtandard/lib/filters/kysely`                       | `buildWhere`/`buildOrderBy` (+ `toKyselyWhere`)                                                             | [src](./src/filters/kysely.ts)        |
-| `@xtandard/lib/filters/knex`                         | `buildWhereSql`/`applyFiltersToKnex` (raw, parameterized)                                                   | [src](./src/filters/knex.ts)          |
-| `@xtandard/lib/filters/sql-tag`                      | `buildWhere`/`buildOrderBy` → Bun.sql / postgres.js fragments (+ `toSqlTagWhere`)                           | [src](./src/filters/sql-tag.ts)       |
-| `@xtandard/lib/filters/mongo`                        | `buildFilter` → Mongo filter object                                                                         | [src](./src/filters/mongo.ts)         |
-| `@xtandard/lib/filters/prisma`                       | `buildWhere` → Prisma `where` object                                                                        | [src](./src/filters/prisma.ts)        |
-| `@xtandard/lib/filters/memory`                       | `buildFilterPredicate` → `(row) => boolean` (SQL semantics), `buildComparator`, `createMemoryPaginator`     | [src](./src/filters/memory.ts)        |
-| `@xtandard/lib/filters/tanstack-table`               | `createTableBridge` + `textColumn`/`numberRangeColumn`/…, `toSort`, `toPagination`, `toCursorPagination`    | [src](./src/filters/)                 |
-| `@xtandard/lib/filters/postgrest`                    | `buildParams` → PostgREST query params, `buildOrder`, `createPostgrestKeyset`                               | [src](./src/filters/postgrest.ts)     |
-| `@xtandard/lib/filters/elasticsearch`                | `buildQuery` → Query DSL clause, `buildSort`, `createElasticsearchKeyset`                                   | [src](./src/filters/elasticsearch.ts) |
+| Import                                                       | Export                                                                                                            | Source                                |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `@xtandard/lib/filters`                                      | model **types** (`FieldFilter`/`ColumnFilter`/`FilterNode`/`DatePreset`/…)                                        | [src](./src/filters/types.ts)         |
+| `@xtandard/lib/filters`                                      | `compileFilters`/`compileFilterNode` → `CompiledWhere` (+ `DateFilterResolver`)                                   | [src](./src/filters/compile.ts)       |
+| `@xtandard/lib/filters`                                      | `*_OPERATORS` / `OPERATORS_BY_KIND` / `parseSortParam` / `describeFieldFilter` / `ResourceMetadata`               | [src](./src/filters/)                 |
+| `@xtandard/lib/filters`                                      | `unknown`/`limits` options, `FilterProblem`/`FilterIssue`/`FilterOutcome`, `FilterLimitError`, `MAX_FILTER_DEPTH` | [src](./src/filters/strict.ts)        |
+| `@xtandard/lib/filters/{valibot,zod,arktype,effect,typebox}` | `FieldFilterSchema` / `FiltersRequestSchema` / `FilterNodeSchema` / `SortSchema` (same names per validator)       | [src](./src/filters/)                 |
+| `@xtandard/lib/filters/drizzle`                              | `buildWhere`/`buildFilterNode`, `dateField`/…, `buildOrderBy`, `createDrizzleKeyset`                              | [src](./src/filters/drizzle/)         |
+| `@xtandard/lib/filters/drizzle-rqb`                          | `buildWhere`/`buildFilterNode` → RQB v2 `where` object (`db.query`), `dateField`/…                                | [src](./src/filters/drizzle-rqb.ts)   |
+| `@xtandard/lib/filters/kysely`                               | `buildWhere`/`buildOrderBy` (+ `toKyselyWhere`)                                                                   | [src](./src/filters/kysely.ts)        |
+| `@xtandard/lib/filters/knex`                                 | `buildWhereSql`/`applyFiltersToKnex` (raw, parameterized)                                                         | [src](./src/filters/knex.ts)          |
+| `@xtandard/lib/filters/sql-tag`                              | `buildWhere`/`buildOrderBy` → Bun.sql / postgres.js fragments (+ `toSqlTagWhere`)                                 | [src](./src/filters/sql-tag.ts)       |
+| `@xtandard/lib/filters/mongo`                                | `buildFilter` → Mongo filter object                                                                               | [src](./src/filters/mongo.ts)         |
+| `@xtandard/lib/filters/prisma`                               | `buildWhere` → Prisma `where` object                                                                              | [src](./src/filters/prisma.ts)        |
+| `@xtandard/lib/filters/memory`                               | `buildFilterPredicate` → `(row) => boolean` (SQL semantics), `buildComparator`, `createMemoryPaginator`           | [src](./src/filters/memory.ts)        |
+| `@xtandard/lib/filters/tanstack-table`                       | `createTableBridge` + `textColumn`/`numberRangeColumn`/…, `toSort`, `toPagination`, `toCursorPagination`          | [src](./src/filters/)                 |
+| `@xtandard/lib/filters/postgrest`                            | `buildParams` → PostgREST query params, `buildOrder`, `createPostgrestKeyset`                                     | [src](./src/filters/postgrest.ts)     |
+| `@xtandard/lib/filters/elasticsearch`                        | `buildQuery` → Query DSL clause, `buildSort`, `createElasticsearchKeyset`                                         | [src](./src/filters/elasticsearch.ts) |
 
 ## Policy (`@xtandard/lib/policy`)
 

@@ -3,11 +3,29 @@ import type { CursorDirection, KeysetSortColumn, PaginatorSync } from "../entry-
 
 import { createKeysetSpec, createPaginator } from "../entry-pagination.ts";
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
+  type DatePeriodResolver,
+  type FilterClock,
   sqlTextOp,
 } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type {
+  AnyConditionCall,
+  FilterLimits,
+  FilterOutcome,
+  StrictnessOptions,
+  UnknownMode,
+} from "./types.ts";
+import {
+  compileSpecOf,
+  conditionCall,
+  conditionFor,
+  conditionsOf,
+  makeConditionField,
+  type ConditionFieldOf,
+} from "./condition.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -30,6 +48,9 @@ export type MemoryFilterSpec<Row = any> = Record<string, MemoryFieldSpec<Row>>;
 /** A row predicate, as returned by {@link toFilterPredicate} and {@link buildFilterPredicate}. */
 export type FilterPredicate<Row = any> = (row: Row) => boolean;
 /** A row comparator for `Array.prototype.sort`. */
+/** A condition field's row test: `true`, `false`, or `null` for SQL's UNKNOWN. */
+export type MemoryCondition<Row = any> = (row: Row) => boolean | null;
+
 export type RowComparator<Row = any> = (a: Row, b: Row) => number;
 
 /**
@@ -174,6 +195,39 @@ export const booleanField = field("boolean");
  * ```
  */
 export const arrayField = field("array");
+
+/** A condition field (see {@link conditionField}): kind, allowed operators and its `where`. */
+export type MemoryConditionFieldSpec = ConditionFieldOf<MemoryCondition, []>;
+
+/**
+ * Allow-list a public field whose condition is **computed**, not read from a path: `where`
+ * receives the operator and the value and answers with a row test, `(row) => boolean`, or
+ * `null` for SQL's UNKNOWN (which `not` keeps UNKNOWN). It works like any field: inside `not`/`and`/`or`, with `unknown` (an operator
+ * outside `operators` is `wrong_operator`, in every mode) and with `describeColumnFilter`. `where`
+ * gets the condition as the compiler lowered it (`between` → `gte` + `lte`, a `date` preset →
+ * `gte` + `lt` with resolved `Date`s), typed from `kind` and `operators`.
+ *
+ * @example
+ * ```ts
+ * import { buildFilterPredicate, conditionField } from "@xtandard/lib/filters/memory";
+ *
+ * type Space = { id: string; reports: { open: boolean }[] };
+ * const spec = {
+ *   hasOpenReport: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }) => (row: Space) => row.reports.some((r) => r.open) === value,
+ *   }),
+ * };
+ * const { predicate } = buildFilterPredicate({
+ *   spec,
+ *   filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: true } }],
+ * });
+ * predicate({ id: "a", reports: [{ open: true }] }); // → true
+ * predicate({ id: "b", reports: [] }); // → false
+ * ```
+ */
+export const conditionField = makeConditionField<MemoryCondition, []>();
 
 // ── values ───────────────────────────────────────────────────────────────────
 
@@ -487,12 +541,18 @@ const not3 = (value: Tri): Tri => (value === null ? null : !value);
 export function toFilterPredicate<Row = any>(input: {
   where: CompiledWhere | null;
   paths: Record<string, MemoryAccessor<Row>>;
+  /** Condition fields' `where`s (see `conditionField`); a field here wins over `paths`. */
+  conditions?: Record<string, (call: AnyConditionCall) => MemoryCondition>;
   dialect?: MemoryDialect;
 }): FilterPredicate<Row> {
+  assertCompiledDepth(input.where, "toFilterPredicate");
   const dialect = input.dialect ?? "postgres";
   const render = (node: CompiledWhere): Eval<Row> | undefined => {
     switch (node.type) {
       case "cond": {
+        const condition = conditionFor(input.conditions, node.cond.field);
+        if (condition) return condition(conditionCall(node.cond));
+
         const accessor = input.paths[node.cond.field];
 
         return accessor === undefined
@@ -542,10 +602,10 @@ export function toFilterPredicate<Row = any>(input: {
   return evaluate ? (row) => evaluate(row) === true : () => true;
 }
 
-const pathsOf = <Row>(spec: MemoryFilterSpec<Row>): Record<string, MemoryAccessor<Row>> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.path]));
-const kindsOf = <Row>(spec: MemoryFilterSpec<Row>): Record<string, FieldKind> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.kind]));
+const pathsOf = <Row>(
+  spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>,
+): Record<string, MemoryAccessor<Row>> =>
+  Object.fromEntries(Object.entries(spec).flatMap(([f, s]) => ("path" in s ? [[f, s.path]] : [])));
 
 /**
  * Compile a flat, AND-combined list of column filters into a row predicate. Only fields in
@@ -574,21 +634,68 @@ const kindsOf = <Row>(spec: MemoryFilterSpec<Row>): Record<string, FieldKind> =>
  * tasks.filter(predicate).map((t) => t.name); // → ["Rent"]
  * ```
  */
-export function buildFilterPredicate<Row = any>(input: {
-  spec: MemoryFilterSpec<Row>;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-  dialect?: MemoryDialect;
-}): { predicate: FilterPredicate<Row> } {
-  const { where } = compileFilters({
-    spec: kindsOf(input.spec),
+export function buildFilterPredicate<
+  Row = any,
+  M extends UnknownMode = "drop",
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, M, L>;
+export function buildFilterPredicate<Row = any, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, "drop", L>;
+export function buildFilterPredicate<Row = any>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { predicate: FilterPredicate<Row> };
+export function buildFilterPredicate<Row = any>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
-  return {
-    predicate: toFilterPredicate({ where, paths: pathsOf(input.spec), dialect: input.dialect }),
-  };
+  return shapeOutcome(input, run, (where) => ({
+    predicate: toFilterPredicate({
+      where,
+      paths: pathsOf(input.spec),
+      conditions: conditionsOf<MemoryCondition, []>(input.spec),
+      dialect: input.dialect,
+    }),
+  }));
 }
 
 /**
@@ -609,21 +716,68 @@ export function buildFilterPredicate<Row = any>(input: {
  * predicate({ name: "Fee", amount: null }); // → false (both branches are FALSE or UNKNOWN)
  * ```
  */
-export function buildFilterNodePredicate<Row = any>(input: {
-  spec: MemoryFilterSpec<Row>;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-  dialect?: MemoryDialect;
-}): { predicate: FilterPredicate<Row> } {
-  const { where } = compileFilterNode({
-    spec: kindsOf(input.spec),
+export function buildFilterNodePredicate<
+  Row = any,
+  M extends UnknownMode = "drop",
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, M, L>;
+export function buildFilterNodePredicate<Row = any, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, "drop", L>;
+export function buildFilterNodePredicate<Row = any>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { predicate: FilterPredicate<Row> };
+export function buildFilterNodePredicate<Row = any>(
+  input: {
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
+    dialect?: MemoryDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
+    resolvePeriod: input.resolvePeriod,
+    now: input.now,
   });
 
-  return {
-    predicate: toFilterPredicate({ where, paths: pathsOf(input.spec), dialect: input.dialect }),
-  };
+  return shapeOutcome(input, run, (where) => ({
+    predicate: toFilterPredicate({
+      where,
+      paths: pathsOf(input.spec),
+      conditions: conditionsOf<MemoryCondition, []>(input.spec),
+      dialect: input.dialect,
+    }),
+  }));
 }
 
 /**
@@ -644,9 +798,11 @@ export function buildFilterNodePredicate<Row = any>(input: {
 export function applyFiltersToArray<Row>(
   rows: readonly Row[],
   input: {
-    spec: MemoryFilterSpec<Row>;
+    spec: Record<string, MemoryFieldSpec<Row> | MemoryConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
+    resolvePeriod?: DatePeriodResolver;
+    now?: FilterClock;
     dialect?: MemoryDialect;
   },
 ): Row[] {
