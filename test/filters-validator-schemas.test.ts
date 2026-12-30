@@ -6,6 +6,7 @@ import { Schema as Schema4 } from "effect-v4";
 import { type } from "arktype";
 
 import type { ColumnFilter } from "../src/filters/types.ts";
+import { isWithinFilterDepth, MAX_FILTER_DEPTH } from "../src/filters/index.ts";
 import * as valibot from "../src/filters/schemas.ts";
 import * as zod from "../src/filters/schemas-zod.ts";
 import * as ark from "../src/filters/schemas-arktype.ts";
@@ -290,4 +291,40 @@ test("every library exports exactly the same schema names", () => {
   expect(names(effect)).toEqual(names(valibot));
   expect(names(effect4)).toEqual(names(valibot));
   expect(names(ark)).toEqual(names(valibot));
+});
+
+describe("FilterNodeSchema refuses a hostile depth before recursing", () => {
+  let deep: unknown = {
+    type: "column",
+    field: "a",
+    filter: { kind: "boolean", operator: "isNull" },
+  };
+  for (let i = 0; i < 5000; i += 1) deep = { type: "not", node: deep };
+  let ok: unknown = { type: "column", field: "a", filter: { kind: "boolean", operator: "isNull" } };
+  for (let i = 0; i < MAX_FILTER_DEPTH - 1; i += 1) ok = { type: "not", node: ok };
+
+  test("valibot / zod: a validation issue, not a stack overflow", () => {
+    expect(v.safeParse(valibot.FilterNodeSchema, deep).issues?.[0]?.message).toBe(
+      "a filter nested at most 100 levels",
+    );
+    expect(zod.FilterNodeSchema.safeParse(deep).error?.issues[0]?.message).toBe(
+      "a filter nested at most 100 levels",
+    );
+    expect(v.safeParse(valibot.FilterNodeSchema, ok).success).toBe(true);
+    expect(zod.FilterNodeSchema.safeParse(ok).success).toBe(true);
+  });
+
+  test("effect 3 / 4: decoding fails (the depth check runs on decode)", () => {
+    expect(Schema.decodeUnknownEither(effect.FilterNodeSchema)(deep)._tag).toBe("Left");
+    expect(() => Schema4.decodeUnknownSync(effect4.FilterNodeSchema)(deep)).toThrow(
+      "a filter nested at most 100 levels",
+    );
+    expect(Schema.decodeUnknownEither(effect.FilterNodeSchema)(ok)._tag).toBe("Right");
+    expect(Schema4.decodeUnknownSync(effect4.FilterNodeSchema)(ok)).toEqual(ok);
+  });
+
+  test("arktype: isWithinFilterDepth is the documented pre-check", () => {
+    expect(isWithinFilterDepth(deep)).toBe(false);
+    expect(isWithinFilterDepth(ok)).toBe(true);
+  });
 });

@@ -29,9 +29,13 @@ import type {
   FieldFilter,
   FieldKind,
   FilterNode,
+  FilterOutcome,
+  FilterProblem,
   FiltersRequest,
   Sort,
+  UnknownMode,
 } from "./types.ts";
+import { shapeOutcome } from "./strict.ts";
 import type { AnyOperator } from "./url.ts";
 import { expandFilters, OPERATOR_CODE, UNIT_CODE } from "./url.ts";
 
@@ -148,6 +152,13 @@ function toNumber(x: unknown): number | null {
   const n = Number(x);
 
   return Number.isFinite(n) ? n : null;
+}
+
+/** A table filter value that means "no filter": nothing, blank, or a list of blanks. */
+function isEmptyValue(x: unknown): boolean {
+  if (x === undefined || x === null || x === "") return true;
+
+  return Array.isArray(x) && x.every((e) => e === undefined || e === null || e === "");
 }
 
 function compact<T>(xs: readonly (T | null)[]): T[] {
@@ -842,7 +853,17 @@ export type TableBridge<C extends TableColumns, G extends readonly string[] = []
   readonly columns: C;
   /** Model field → kind: the allow-list for `compileFilters`, `createFilterUrlCodec`, adapters. */
   readonly kinds: InferTableKinds<C, G>;
-  /** `columnFilters` → `ColumnFilter[]` (unknown columns and empty values are dropped). */
+  /**
+   * `columnFilters` → `ColumnFilter[]` (unknown columns and empty values are dropped). With
+   * `{ unknown: "report" | "refuse" }` the problems come back as in `compileFilters`: a column
+   * id the bridge doesn't know is `unknown_field`, a value its column can't read is
+   * `wrong_value` (paths `["columnFilters", i]`); an empty value (`undefined`, `""`, `[]`,
+   * `[ , ]`) is never a problem, just no filter.
+   */
+  toFilters<M extends UnknownMode>(
+    columnFilters: readonly TableColumnFilter[],
+    options: { unknown: M },
+  ): FilterOutcome<{ filters: FiltersRequest }, M>;
   toFilters(columnFilters: readonly TableColumnFilter[]): FiltersRequest;
   /** `ColumnFilter[]` → `columnFilters` (filters no column can show are dropped; first one per column wins). */
   fromFilters(filters: FiltersRequest): TableColumnFiltersState;
@@ -956,18 +977,33 @@ export function createTableBridge<
     columns,
     kinds: kinds as InferTableKinds<C, G>,
 
-    toFilters: (columnFilters) => {
+    toFilters: ((
+      columnFilters: readonly TableColumnFilter[],
+      options?: { unknown: UnknownMode },
+    ) => {
       const filters: FiltersRequest = [];
-      for (const { id, value } of columnFilters) {
-        if (!Object.hasOwn(columns, id)) continue;
+      const problems: FilterProblem[] = [];
+      columnFilters.forEach(({ id, value }, i) => {
+        const path = ["columnFilters", i];
+        if (!Object.hasOwn(columns, id)) {
+          problems.push({ path, field: id, problem: "unknown_field" });
+          return;
+        }
 
         const spec = columns[id]!;
         const filter = spec.toFilter(value);
         if (filter) filters.push({ field: fieldById.get(id)!, filter });
-      }
+        else if (!isEmptyValue(value)) {
+          problems.push({ path, field: fieldById.get(id)!, problem: "wrong_value" });
+        }
+      });
 
-      return filters;
-    },
+      if (!options) return filters;
+
+      return shapeOutcome(options, { value: filters, problems, limit: null }, (value) => ({
+        filters: value,
+      }));
+    }) as TableBridge<C, G>["toFilters"],
 
     fromFilters: (filters) => {
       const seen = new Set<string>();

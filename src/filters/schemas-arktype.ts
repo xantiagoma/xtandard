@@ -351,6 +351,9 @@ export const SortSchema = filters.sort;
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), defined in the shared
  * scope so `node` can reference itself.
+ * arktype clones and walks its input recursively before any check of ours could
+ * run, so a very deep body overflows the stack inside arktype: run
+ * `isWithinFilterDepth(input)` (from `@xtandard/lib/filters`) first on untrusted input.
  *
  * @example
  * ```ts

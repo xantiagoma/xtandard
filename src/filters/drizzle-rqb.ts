@@ -1,9 +1,11 @@
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
   sqlTextOp,
 } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import { drizzleTextSql } from "./drizzle/dialect.ts";
 import type { ColumnFilter, CompiledCond, CompiledWhere, FieldKind, FilterNode } from "./types.ts";
 
@@ -201,6 +203,7 @@ export function toDrizzleRqbWhere(input: {
   where: CompiledWhere | null;
   columns: Record<string, string>;
 }): DrizzleRqbWhere | undefined {
+  assertCompiledDepth(input.where, "toDrizzleRqbWhere");
   const render = (node: CompiledWhere): DrizzleRqbWhere | undefined => {
     switch (node.type) {
       case "cond": {
@@ -250,18 +253,45 @@ const kindsOf = (spec: DrizzleRqbFilterSpec): Record<string, FieldKind> =>
  * // in an app: await db.query.tasks.findMany({ where, limit: 20 });
  * ```
  */
-export function buildWhere(input: {
-  spec: DrizzleRqbFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { where: DrizzleRqbWhere | undefined } {
-  const { where } = compileFilters({
+export function buildWhere<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: DrizzleRqbWhere | undefined }, M, L>;
+export function buildWhere<L extends FilterLimits | undefined>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: DrizzleRqbWhere | undefined }, "drop", L>;
+export function buildWhere(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: DrizzleRqbWhere | undefined };
+export function buildWhere(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toDrizzleRqbWhere({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toDrizzleRqbWhere({ where, columns: columnsOf(input.spec) }),
+  }));
 }
 
 /**
@@ -280,18 +310,48 @@ export function buildWhere(input: {
  * // where → { OR: [{ name: { eq: "Rent" } }, { NOT: { amount: { lt: 0 } } }] }
  * ```
  */
-export function buildFilterNode(input: {
-  spec: DrizzleRqbFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { where: DrizzleRqbWhere | undefined } {
-  const { where } = compileFilterNode({
+export function buildFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: DrizzleRqbWhere | undefined }, M, L>;
+export function buildFilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: DrizzleRqbWhere | undefined }, "drop", L>;
+export function buildFilterNode(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: DrizzleRqbWhere | undefined };
+export function buildFilterNode(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toDrizzleRqbWhere({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toDrizzleRqbWhere({ where, columns: columnsOf(input.spec) }),
+  }));
 }
 
 // ── RQB v1 (legacy callback `where: (fields, operators) => SQL`) ──────────────
@@ -454,6 +514,7 @@ export function toDrizzleRqbV1Callback(input: {
   where: CompiledWhere | null;
   columns: Record<string, string>;
 }): RqbV1WhereCallback {
+  assertCompiledDepth(input.where, "toDrizzleRqbV1Callback");
   return <R>(fields: Record<string, unknown>, ops: RqbV1Operators<R>): R | undefined => {
     const render = (node: CompiledWhere): R | undefined => {
       switch (node.type) {
@@ -515,18 +576,48 @@ export function toDrizzleRqbV1Callback(input: {
  * // → '("tasks"."name" ilike $1 and "tasks"."amount" >= $2 and "tasks"."tags" && $3)'
  * ```
  */
-export function buildRqbV1Where(input: {
-  spec: DrizzleRqbFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { where: RqbV1WhereCallback } {
-  const { where } = compileFilters({
+export function buildRqbV1Where<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: RqbV1WhereCallback }, M, L>;
+export function buildRqbV1Where<L extends FilterLimits | undefined>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: RqbV1WhereCallback }, "drop", L>;
+export function buildRqbV1Where(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: RqbV1WhereCallback };
+export function buildRqbV1Where(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toDrizzleRqbV1Callback({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toDrizzleRqbV1Callback({ where, columns: columnsOf(input.spec) }),
+  }));
 }
 
 /**
@@ -551,16 +642,46 @@ export function buildRqbV1Where(input: {
  * // → '("tasks"."name" = $1 or not "tasks"."amount" < $2)'
  * ```
  */
-export function buildRqbV1FilterNode(input: {
-  spec: DrizzleRqbFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { where: RqbV1WhereCallback } {
-  const { where } = compileFilterNode({
+export function buildRqbV1FilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: RqbV1WhereCallback }, M, L>;
+export function buildRqbV1FilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: RqbV1WhereCallback }, "drop", L>;
+export function buildRqbV1FilterNode(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: RqbV1WhereCallback };
+export function buildRqbV1FilterNode(
+  input: {
+    spec: DrizzleRqbFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toDrizzleRqbV1Callback({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toDrizzleRqbV1Callback({ where, columns: columnsOf(input.spec) }),
+  }));
 }

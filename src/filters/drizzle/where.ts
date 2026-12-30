@@ -24,11 +24,13 @@ import {
 } from "drizzle-orm";
 
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
   sqlTextOp,
 } from "../compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "../strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "../types.ts";
 import type { ColumnFilter, CompiledCond, CompiledWhere, FilterNode } from "../types.ts";
 import { drizzleTextSql } from "./dialect.ts";
 import type { FilterSpec } from "./spec.ts";
@@ -117,6 +119,7 @@ export function toDrizzleWhere(input: {
   where: CompiledWhere | null;
   columns: Record<string, AnyColumn>;
 }): SQL | undefined {
+  assertCompiledDepth(input.where, "toDrizzleWhere");
   const render = (node: CompiledWhere): SQL | undefined => {
     switch (node.type) {
       case "cond": {
@@ -177,18 +180,45 @@ function kindsOf(spec: FilterSpec): Record<string, FilterSpec[string]["kind"]> {
  * // in an app: await db.select().from(tasks).where(where)
  * ```
  */
-export function buildWhere(input: {
-  spec: FilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { where: SQL | undefined } {
-  const { where } = compileFilters({
+export function buildWhere<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: FilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: SQL | undefined }, M, L>;
+export function buildWhere<L extends FilterLimits | undefined>(
+  input: {
+    spec: FilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: SQL | undefined }, "drop", L>;
+export function buildWhere(
+  input: {
+    spec: FilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: SQL | undefined };
+export function buildWhere(
+  input: {
+    spec: FilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toDrizzleWhere({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toDrizzleWhere({ where, columns: columnsOf(input.spec) }),
+  }));
 }
 
 /**
@@ -211,16 +241,46 @@ export function buildWhere(input: {
  * // sql → '("tasks"."name" = $1 or "tasks"."amount" >= $2)', params → ["Rent", 100]
  * ```
  */
-export function buildFilterNode(input: {
-  spec: FilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { where: SQL | undefined } {
-  const { where } = compileFilterNode({
+export function buildFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: FilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: SQL | undefined }, M, L>;
+export function buildFilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: FilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: SQL | undefined }, "drop", L>;
+export function buildFilterNode(
+  input: {
+    spec: FilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: SQL | undefined };
+export function buildFilterNode(
+  input: {
+    spec: FilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toDrizzleWhere({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toDrizzleWhere({ where, columns: columnsOf(input.spec) }),
+  }));
 }

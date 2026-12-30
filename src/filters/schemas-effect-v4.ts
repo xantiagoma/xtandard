@@ -26,6 +26,7 @@
 import { Schema, Struct } from "effect-v4";
 
 import type { FilterNode } from "./types.ts";
+import { FILTER_DEPTH_MESSAGE, isWithinFilterDepth } from "./strict.ts";
 import { DATE_UNITS, isIanaTimeZone, isPlainDateTimeString } from "./refine.ts";
 import {
   ARRAY_COL_OPERATORS,
@@ -362,9 +363,20 @@ export const SortItemSchema = struct({
  */
 export const SortSchema = arr(SortItemSchema);
 
+const FilterNodeTree: Schema.Codec<FilterNode> = Schema.Union([
+  struct({ type: Schema.Literal("column"), field: Schema.String, filter: FieldFilterSchema }),
+  struct({ type: Schema.Literal("and"), nodes: arr(Schema.suspend(() => FilterNodeTree)) }),
+  struct({ type: Schema.Literal("or"), nodes: arr(Schema.suspend(() => FilterNodeTree)) }),
+  struct({ type: Schema.Literal("not"), node: Schema.suspend(() => FilterNodeTree) }),
+]);
+
+// Measured iteratively first: past MAX_FILTER_DEPTH the recursive tree never runs. The cast
+// only restates the encoded side, the same `FilterNode` shape (`decodeTo` types it `unknown`).
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), annotated for recursion
  * via `Schema.suspend`.
+ * A tree nested deeper than `MAX_FILTER_DEPTH` (100) levels fails validation
+ * before the recursive part runs, so a hostile body can't overflow the stack.
  *
  * @example
  * ```ts
@@ -387,9 +399,6 @@ export const SortSchema = arr(SortItemSchema);
  * // → false (unknown connective)
  * ```
  */
-export const FilterNodeSchema: Schema.Codec<FilterNode> = Schema.Union([
-  struct({ type: Schema.Literal("column"), field: Schema.String, filter: FieldFilterSchema }),
-  struct({ type: Schema.Literal("and"), nodes: arr(Schema.suspend(() => FilterNodeSchema)) }),
-  struct({ type: Schema.Literal("or"), nodes: arr(Schema.suspend(() => FilterNodeSchema)) }),
-  struct({ type: Schema.Literal("not"), node: Schema.suspend(() => FilterNodeSchema) }),
-]);
+export const FilterNodeSchema: Schema.Codec<FilterNode> = Schema.Unknown.check(
+  Schema.makeFilter((x) => isWithinFilterDepth(x) || FILTER_DEPTH_MESSAGE),
+).pipe(Schema.decodeTo(FilterNodeTree)) as unknown as Schema.Codec<FilterNode>;

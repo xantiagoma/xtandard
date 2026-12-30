@@ -1,6 +1,8 @@
 import { createKeysetSpec, type KeysetSortColumn } from "../keyset.ts";
 import type { CursorDirection } from "../pagination.ts";
-import { compileFilterNode, compileFilters, type DateFilterResolver } from "./compile.ts";
+import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -288,6 +290,7 @@ export function toElasticsearchQuery(input: {
   where: CompiledWhere | null;
   fields: Record<string, string>;
 }): ElasticsearchQuery | undefined {
+  assertCompiledDepth(input.where, "toElasticsearchQuery");
   // `want`: render where the node is SQL TRUE (true) or SQL FALSE (false).
   const render = (node: CompiledWhere, want: boolean): ElasticsearchQuery | undefined => {
     switch (node.type) {
@@ -342,18 +345,45 @@ const kindsOf = (spec: ElasticsearchFilterSpec): Record<string, FieldKind> =>
  * // in an app: await client.search({ index: "tasks", query: { bool: { filter: query ? [query] : [] } } })
  * ```
  */
-export function buildQuery(input: {
-  spec: ElasticsearchFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { query: ElasticsearchQuery | undefined } {
-  const { where } = compileFilters({
+export function buildQuery<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ query: ElasticsearchQuery | undefined }, M, L>;
+export function buildQuery<L extends FilterLimits | undefined>(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ query: ElasticsearchQuery | undefined }, "drop", L>;
+export function buildQuery(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { query: ElasticsearchQuery | undefined };
+export function buildQuery(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return { query: toElasticsearchQuery({ where, fields: fieldsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    query: toElasticsearchQuery({ where, fields: fieldsOf(input.spec) }),
+  }));
 }
 
 /**
@@ -376,18 +406,48 @@ export function buildQuery(input: {
  * // ], minimum_should_match: 1 } }
  * ```
  */
-export function buildFilterNode(input: {
-  spec: ElasticsearchFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { query: ElasticsearchQuery | undefined } {
-  const { where } = compileFilterNode({
+export function buildFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ query: ElasticsearchQuery | undefined }, M, L>;
+export function buildFilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ query: ElasticsearchQuery | undefined }, "drop", L>;
+export function buildFilterNode(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { query: ElasticsearchQuery | undefined };
+export function buildFilterNode(
+  input: {
+    spec: ElasticsearchFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return { query: toElasticsearchQuery({ where, fields: fieldsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    query: toElasticsearchQuery({ where, fields: fieldsOf(input.spec) }),
+  }));
 }
 
 // ── sort + keyset ──

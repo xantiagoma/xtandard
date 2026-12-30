@@ -299,7 +299,7 @@ const { where } = compileFilters({
 Lowering rules (uniform across every adapter):
 
 - A field **not in `spec`**, or whose filter `kind` **mismatches** the spec, is
-  **dropped**.
+  **dropped** (by default; see [Strictness](#strictness-unknown-drop--report--refuse)).
 - `date` preset → `gte` + `lt` (resolved `Date`s).
 - `between` → `gte AND lte`; `notBetween` → `lt OR gt`. **No adapter emits SQL
   `BETWEEN`.**
@@ -319,6 +319,92 @@ flowchart TD
   OP -->|"date preset"| DATE["resolveDate, then<br/>and( gte start, lt end )"]
   OP -->|"anything else"| LEAF["one cond leaf<br/>{ field, op, value or values }"]
 ```
+
+### Strictness: `unknown: "drop" | "report" | "refuse"`
+
+By default a condition the compiler can't use **disappears without a word**, and a filter
+whose only condition disappears becomes "no filter": a typo in a field name shows **every
+row**. Every compile call (`compileFilters`, `compileFilterNode`, every adapter's `build*`,
+the URL codec's `expandFilterNode`/`expandFilters`, `parseSortParam` and the TanStack bridge's
+`toFilters`) takes `unknown` to choose:
+
+| `unknown`          | What happens to a condition it can't use        | Returns                                       |
+| ------------------ | ----------------------------------------------- | --------------------------------------------- |
+| `"drop"` (default) | left out silently: exactly the 0.10 behaviour   | the plain result (`{ where }`, `{ filter }`…) |
+| `"report"`         | left out, and listed                            | the plain result + `dropped: FilterProblem[]` |
+| `"refuse"`         | the whole call fails, listing **every** problem | `Result<plain, FilterIssue[]>`                |
+
+A problem is `{ path, field, problem }`, `problem` one of `unknown_field`, `wrong_kind`,
+`wrong_operator`, `wrong_value`; `path` points into the input (`["filters", 0]`,
+`["node", "nodes", 1, "node"]`, `["compact", "or", 2]`, `["value", 0]`). It works inside
+`not`/`and`/`or` too: under `"refuse"` a `not` around an unknown field is an error, never
+"not nothing". `Result` is the core's tuple (`[value, null] | [null, error]`, the same as
+`tryCatch`), so the error is destructured, not thrown:
+
+```ts
+import { buildWhere, textField } from "@xtandard/lib/filters/drizzle";
+
+const spec = { state: textField({ column: space.state }) };
+const filters = [{ field: "sate", filter: { kind: "text", operator: "eq", value: "public" } }];
+
+buildWhere({ spec, filters }).where; // undefined: every row (0.10, still the default)
+
+const [ok, problems] = buildWhere({ spec, filters, unknown: "refuse" });
+// ok → null, problems → [{ path: ["filters", 0], field: "sate", problem: "unknown_field" }]
+if (problems) return Response.json({ error: "Invalid filters", problems }, { status: 400 });
+ok.where; // SQL | undefined
+
+const { where, dropped } = buildWhere({ spec, filters, unknown: "report" });
+// where → undefined, dropped → [{ path: ["filters", 0], field: "sate", problem: "unknown_field" }]
+```
+
+The return type follows the options (overloads; `FilterOutcome<T, M, L>` names it), and
+`ReturnType<typeof buildWhere>` is still the 0.10 shape. Two details:
+
+- `"drop"` checks only the field and the kind, as 0.10 did; `"report"` and `"refuse"` also
+  check the **operator** (valid for the kind) and the **arguments** (`value`/`values`/`from`+`to`/
+  date preset shape), so a malformed condition that 0.10 passed through to the renderer is a
+  `wrong_operator` / `wrong_value` there.
+- `knex`'s `buildWhereSql`/`buildFilterNodeSql` return a bare fragment in the plain call; with
+  `unknown` or `limits` it is wrapped as `{ fragment }`. The convenience `apply*` helpers
+  (`applyFiltersToKnex`, `applyFiltersToArray`, `applyFiltersToPostgrest`) stay plain: call the
+  `build*` function when you need strictness.
+- `parseSortParam` drops malformed entries (`wrong_value`); pass `fields` (the sortable names)
+  to also drop unknown names (`unknown_field`) instead of leaving them for the adapter.
+
+> **Security:** for filters a user (or a URL) can send, use `unknown: "refuse"`. A mistyped
+> or forged condition then fails the request instead of silently widening it to every row.
+
+### Limits and stack safety
+
+`limits: { depth, conditions, values }` caps a request's size: `depth` is nesting levels (a
+lone condition is 1, each `and`/`or`/`not` adds 1), `conditions` the column conditions in
+total, `values` the `values: [...]` elements in total. They are measured **iteratively,
+before anything recursive runs**, and passing `limits` makes the call return a `Result`:
+
+```ts
+const [ok, problems] = compileFilterNode({
+  spec,
+  node,
+  limits: { depth: 3, conditions: 12, values: 20 },
+});
+// problems → [{ path: ["node", "nodes", 0, "node", "node"], problem: "too_deep", limit: 3 }]
+```
+
+`problem` is `too_deep`, `too_many_conditions` or `too_many_values`, with the `limit` that
+applied. Independently of `limits`, every compiler caps the depth at **`MAX_FILTER_DEPTH`
+(100)** (`limits.depth` can lower it, not raise it): 5,000 nested `not`s used to compile and
+then overflow the stack while rendering (Drizzle's own SQL builder overflows near 1,000
+levels). Past the cap a call with an error channel (`"refuse"` or `limits`) returns the
+`too_deep` error; a plain call throws a `FilterLimitError` (its `issue` is the same object).
+The renderers (`toDrizzleWhere`, `toMongoFilter`, …) throw it too for a hand-built AST deeper
+than any compile produces, and the URL codec measures the compact tree before decoding it.
+
+The ready-made valibot/zod/effect `FilterNodeSchema`s run the same iterative check before
+their recursive validation, so a hostile body fails validation ("a filter nested at most 100
+levels") instead of overflowing the stack; for effect the check runs on decode (not
+`Schema.is`). arktype clones its input recursively before any check can run: call
+`isWithinFilterDepth(input)` from `@xtandard/lib/filters` first.
 
 `CompiledWhere` shape:
 
@@ -923,6 +1009,10 @@ import { parseSortParam, serializeSort } from "@xtandard/lib/filters";
 const { sort } = parseSortParam({ value: "createdAt:desc,name:asc" }); // asc/desc, any case; missing → desc; other → dropped
 serializeSort({ sort }); // "createdAt:desc,name:asc"
 
+// strict: `fields` allow-lists the names, `unknown` works as in the compilers
+parseSortParam({ value: "nope:sideways,name:asc", fields: ["name"], unknown: "refuse" });
+// → [null, [{ path: ["value", 0], field: "nope", problem: "unknown_field" }]]
+
 // drizzle / kysely:
 const { orderBy } = buildOrderBy({
   sort,
@@ -995,6 +1085,26 @@ roughly equivalent verbose Rison was:
 - **Bind once**: `createFilterUrlCodec({ kinds })` returns
   `{ encodeNode, decodeNode, encodeFilters, decodeFilters }` — sugar for plugging
   into a URL-state codec (e.g. `parseAsCodec(risonCodec(...))`).
+- **Strict decode**: `expandFilterNode` / `expandFilters` take `unknown` and
+  `limits` like the compilers (see [Strictness](#strictness-unknown-drop--report--refuse)):
+  a field not in `kinds` is `unknown_field`, an unknown or kind-invalid operator
+  code `wrong_operator`, a bad argument `wrong_value`, with paths into the
+  compact form (`["compact", "or", 2]`). The compact tree is measured
+  iteratively first, so a 5,000-level URL is refused (or throws a
+  `FilterLimitError` in the plain call) instead of overflowing the stack.
+  `createFilterUrlCodec`'s bound `decodeNode`/`decodeFilters` keep the plain
+  `"drop"` behaviour.
+
+  ```ts
+  expandFilterNode({
+    compact: rison.decode(param),
+    kinds,
+    unknown: "refuse",
+    limits: { depth: 4 },
+  });
+  // → [{ node }, null] or [null, problems]
+  ```
+
 - The code tables are exported (`OPERATOR_CODE` / `operatorFromCode`,
   `UNIT_CODE` / `unitFromCode`) if you need to read or extend them.
 - **Interactive filter-builders**: by default `decodeNode`/`expandFilterNode`
@@ -1153,7 +1263,9 @@ productTable.kinds;
 - **Unknown column ids are dropped** by `toFilters`, and `fromFilters` drops a
   filter no column can show (an unknown field, another kind, or an operator the
   column doesn't produce, e.g. `startsWith` on a `textColumn()`), keeping the
-  first filter per column.
+  first filter per column. `toFilters(columnFilters, { unknown: "report" | "refuse" })`
+  tells you instead: an unknown column id is `unknown_field`, a value its column
+  can't read is `wrong_value` (an empty value is still just "no filter").
 - **Round trip.** `fromFilters(toFilters(columnFilters))` gives back the same
   state, normalized (`"10"` → `10`, swapped range bounds put in order, empty
   values removed), and `toFilters(fromFilters(filters))` gives back `filters` for
@@ -1431,7 +1543,11 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
 
 - **Allow-list by spec.** Clients send public field names; only fields present
   in the spec (with a matching kind) are emitted — never a client-supplied
-  column. Unknown fields are silently dropped.
+  column. Unknown fields are silently dropped by default: for user-facing filters
+  pass `unknown: "refuse"`, so a typo or a forged field fails the request instead of
+  widening it to every row (see [Strictness](#strictness-unknown-drop--report--refuse)).
+- **Bound the size.** Pass `limits` (`depth`/`conditions`/`values`) for user input;
+  the depth is always capped at `MAX_FILTER_DEPTH` (100), checked without recursion.
 - **Server-owned identifiers.** Adapter column references (Drizzle/Kysely
   columns, Knex/sql-tag identifier strings, Mongo paths, Prisma fields,
   PostgREST columns, Elasticsearch fields) come from your code, not request
@@ -1456,12 +1572,16 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
 - **Compiled AST:** `CompiledWhere`, `CompiledCond`, `CompiledOp`, `TextMatchOp`.
 - **Compiler:** `compileFilters`, `compileFilterNode`, `DateFilterResolver`,
   `SqlDialect`, `escapeLike`, `sqlTextOp`.
+- **Strictness & limits:** `UnknownMode`, `FilterProblem`, `FilterProblemKind`,
+  `FilterLimitProblem`, `FilterIssue`, `FilterLimits`, `FilterPath`, `FilterOutcome`,
+  `StrictnessOptions`, `Result`, `MAX_FILTER_DEPTH`, `FilterLimitError`,
+  `isWithinFilterDepth`.
 - **Compact URL codec:** `compactFilterNode`, `expandFilterNode`,
   `compactFilters`, `expandFilters`, `createFilterUrlCodec`, `OPERATOR_CODE`,
   `operatorFromCode`, `UNIT_CODE`, `unitFromCode`, `CompactNode`, `CompactLeaf`.
 - **Operators:** `OPERATORS_BY_KIND` and the `*_OPERATORS` constants +
   `*Operator` types.
-- **Sort:** `parseSortParam`, `serializeSort`.
+- **Sort:** `parseSortParam` (+ `fields`, `unknown`), `serializeSort`, `SortParamInput`.
 - **Describe:** `describeFieldFilter`, `describeColumnFilter`, `DescribeDate`.
 - **Resource metadata:** `ResourceMetadata`, `FieldMetadata`, `FieldOption`,
   `ResourceCrud`, `PaginationStyle`.

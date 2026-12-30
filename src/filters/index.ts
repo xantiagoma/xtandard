@@ -6,10 +6,18 @@
 // are the `@xtandard/lib/filters/{drizzle,kysely,knex,mongo,prisma}` subpaths.
 export * from "./types.ts";
 export * from "./operators.ts";
-export * from "./compile.ts";
+export {
+  compileFilterNode,
+  compileFilters,
+  escapeLike,
+  sqlTextOp,
+  type DateFilterResolver,
+  type SqlDialect,
+} from "./compile.ts";
+export { FilterLimitError, isWithinFilterDepth, MAX_FILTER_DEPTH } from "./strict.ts";
 export * from "./url.ts";
 export * from "./describe.ts";
 export * from "./pagination.ts";
-export { parseSortParam, serializeSort } from "./sort.ts";
+export { parseSortParam, serializeSort, type SortParamInput } from "./sort.ts";
 export * from "./resource-metadata.ts";
 export * from "./resource-options.ts";
