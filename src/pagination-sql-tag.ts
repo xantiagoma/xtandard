@@ -1,4 +1,5 @@
-import type { KeysetSortKey, KeysetWhere } from "./keyset.ts";
+import type { KeysetCompareOptions, KeysetSortKey, KeysetWhere } from "./keyset.ts";
+import { assertKeysetRowOrder, toKeysetRowComparison } from "./keyset.ts";
 import {
   type SqlTag,
   type SqlTagFragment,
@@ -66,15 +67,48 @@ const predicateSql = (sql: SqlTag, col: unknown, op: "eq" | "gt" | "lt", value: 
  * // order by "posts"."created_at" DESC, "posts"."id" DESC limit $4
  * ```
  *
- * @throws When a key has no column mapping or a column string isn't a plain identifier.
+ * @example Row comparison: `("posts"."created_at", "posts"."id") < ($1, $2)`
+ * ```ts
+ * // Every sort column in one direction; column strings and fragments carry no nullability,
+ * // so list the keys that are never NULL. Mixed directions or an undeclared key throw.
+ * const rowPosts = toSqlTagKeyset(
+ *   sql,
+ *   { createdAt: "posts.created_at", id: "posts.id" },
+ *   { compare: "row", notNull: ["createdAt", "id"] },
+ * );
+ * ```
+ *
+ * @throws When a key has no column mapping or a column string isn't a plain identifier; with
+ * `compare: "row"`, on mixed directions or a key not declared in `notNull`.
  */
-export function toSqlTagKeyset<S extends SqlTag>(
+export function toSqlTagKeyset<S extends SqlTag, C extends SqlTagKeysetColumns>(
   sql: S,
-  columns: SqlTagKeysetColumns,
+  columns: C,
+  options: KeysetCompareOptions<Extract<keyof C, string>> = {},
 ): SqlTagKeyset<SqlTagFragment<S>> {
+  const row = { notNull: options.notNull, caller: "toSqlTagKeyset" };
+
   const where = (keysetWhere: KeysetWhere | null) => {
     if (keysetWhere == null) {
       return undefined;
+    }
+
+    if (options.compare === "row") {
+      const cmp = toKeysetRowComparison(keysetWhere, row);
+      const cols = sqlTagJoin(
+        sql,
+        cmp.keys.map((key) => resolveColumn(sql, columns, key)),
+        "comma",
+      );
+      // Each value goes through the tag so it becomes a bind parameter, never inlined.
+      const values = sqlTagJoin(
+        sql,
+        cmp.values.map((value) => sql`${value}`),
+        "comma",
+      );
+      return (
+        cmp.op === "gt" ? sql`((${cols}) > (${values}))` : sql`((${cols}) < (${values}))`
+      ) as SqlTagFragment<S>;
     }
 
     const branches = keysetWhere.or.map((branch) => {
@@ -87,8 +121,9 @@ export function toSqlTagKeyset<S extends SqlTag>(
     return sql`(${sqlTagJoin(sql, branches, "or")})` as SqlTagFragment<S>;
   };
 
-  const orderBy = (order: KeysetSortKey[]) =>
-    sqlTagJoin(
+  const orderBy = (order: KeysetSortKey[]) => {
+    if (options.compare === "row") assertKeysetRowOrder(order, row);
+    return sqlTagJoin(
       sql,
       order.map((col) => {
         const target = resolveColumn(sql, columns, col.key);
@@ -96,6 +131,7 @@ export function toSqlTagKeyset<S extends SqlTag>(
       }),
       "comma",
     ) as SqlTagFragment<S>;
+  };
 
   return { where, orderBy };
 }

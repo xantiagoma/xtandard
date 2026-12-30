@@ -9,6 +9,11 @@ const tbl = pgTable("tbl", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }),
 });
 
+const strict = pgTable("strict", {
+  id: text("id").primaryKey(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+});
+
 const dialect = new PgDialect();
 
 describe("parsePaginationParams (transport → normalized input)", () => {
@@ -70,6 +75,65 @@ describe("createDrizzleKeyset", () => {
 
   test("first page (null cursor) has no seek", () => {
     expect(keyset.where(null, "forward")).toBeUndefined();
+  });
+});
+
+describe('createDrizzleKeyset compare: "row"', () => {
+  const desc = [
+    { key: "createdAt", order: "desc" as const },
+    { key: "id", order: "desc" as const },
+  ];
+  const at = new Date("2026-06-18T00:00:00Z");
+
+  test("renders one row comparison; default stays the OR", () => {
+    const keyset = createDrizzleKeyset({
+      sort: desc,
+      columns: { createdAt: strict.createdAt, id: strict.id },
+      compare: "row",
+    });
+    const seek = dialect.sqlToQuery(keyset.where({ createdAt: at, id: "p_9" })!);
+    expect(seek).toMatchObject({
+      sql: '("strict"."created_at", "strict"."id") < ($1, $2)',
+      params: ["2026-06-18T00:00:00.000Z", "p_9"],
+    });
+    expect(dialect.sqlToQuery(keyset.where({ createdAt: at, id: "p_9" }, "backward")!).sql).toBe(
+      '("strict"."created_at", "strict"."id") > ($1, $2)',
+    );
+    expect(keyset.where(null)).toBeUndefined();
+  });
+
+  test("refuses at construction: nullable column, mixed directions, unmapped sort key", () => {
+    expect(() =>
+      createDrizzleKeyset({
+        sort: desc,
+        columns: { createdAt: tbl.createdAt, id: tbl.id },
+        compare: "row",
+      }),
+    ).toThrow(
+      'createDrizzleKeyset: compare: "row" needs columns that are never NULL, but "createdAt" is a nullable column',
+    );
+    expect(() =>
+      createDrizzleKeyset({
+        sort: [desc[0]!, { key: "id", order: "asc" }],
+        columns: { createdAt: strict.createdAt, id: strict.id },
+        compare: "row",
+      }),
+    ).toThrow(/"id" sorts the other way from "createdAt"/);
+    expect(() =>
+      createDrizzleKeyset({ sort: desc, columns: { createdAt: strict.createdAt }, compare: "row" }),
+    ).toThrow(/needs a column for every sort key, but "id" has none/);
+  });
+
+  test("notNull declares a nullable column the query filters IS NOT NULL", () => {
+    const keyset = createDrizzleKeyset({
+      sort: desc,
+      columns: { createdAt: tbl.createdAt, id: tbl.id },
+      compare: "row",
+      notNull: ["createdAt", "id"],
+    });
+    expect(dialect.sqlToQuery(keyset.where({ createdAt: at, id: "x" })!).sql).toBe(
+      '("tbl"."created_at", "tbl"."id") < ($1, $2)',
+    );
   });
 });
 

@@ -1,8 +1,18 @@
 import type { AnyColumn, SQL } from "drizzle-orm";
-import type { CursorDirection, KeysetSortColumn, KeysetWhere } from "../../entry-pagination.ts";
+import type {
+  CursorDirection,
+  KeysetCompareOptions,
+  KeysetSortColumn,
+  KeysetWhere,
+} from "../../entry-pagination.ts";
 
-import { and, asc, desc, eq, gt, lt, or } from "drizzle-orm";
-import { createKeysetSpec, createPaginator } from "../../entry-pagination.ts";
+import { and, asc, bindIfParam, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import {
+  assertKeysetRowOrder,
+  createKeysetSpec,
+  createPaginator,
+  toKeysetRowComparison,
+} from "../../entry-pagination.ts";
 
 /**
  * The Drizzle keyset bridge for cursor pagination. We use the PORTABLE
@@ -89,16 +99,74 @@ export interface DrizzleKeyset {
  * // → '("posts"."created_at" < $1 or ("posts"."created_at" = $2 and "posts"."id" < $3))'
  * // in an app: db.select().from(posts).where(seek).orderBy(...keyset.orderBy()).limit(21)
  * ```
+ *
+ * With `compare: "row"` the seek is ONE row comparison, `(created_at, id) < ($1, $2)`, which
+ * PostgreSQL can use as a single range on an index on `(created_at, id)`. It needs every sort
+ * column in the same direction and no NULLs: `.notNull()` columns count, others must be listed
+ * in `notNull` (e.g. a nullable column the query filters `IS NOT NULL`). The sort is known up
+ * front, so a wrong setup throws right here, naming the column — never a different query.
+ *
+ * ```ts
+ * const seek = createDrizzleKeyset({
+ *   sort: [{ key: "createdAt", order: "desc" }, { key: "id", order: "desc" }],
+ *   columns: { createdAt: posts.createdAt, id: posts.id },
+ *   compare: "row",
+ *   notNull: ["createdAt"], // posts.createdAt is nullable; the query filters it IS NOT NULL
+ * }).where(cursor);
+ * // → '("posts"."created_at", "posts"."id") < ($1, $2)'
+ * ```
+ *
+ * @throws With `compare: "row"`: mixed directions, a sort key without a column, or a key that
+ * may be NULL.
  */
-export function createDrizzleKeyset(input: {
-  sort: KeysetSortColumn[];
-  columns: Record<string, AnyColumn>;
-}): DrizzleKeyset {
+export function createDrizzleKeyset<C extends Record<string, AnyColumn>>(
+  input: {
+    sort: KeysetSortColumn[];
+    columns: C;
+  } & KeysetCompareOptions<Extract<keyof C, string>>,
+): DrizzleKeyset {
   const spec = createKeysetSpec({ sort: input.sort });
-  const columns = input.columns;
+  const columns: Record<string, AnyColumn> = input.columns;
+  const rowMode = input.compare === "row";
+  const row = {
+    notNull: input.notNull,
+    nullability: (key: string) => {
+      const column = columns[key];
+      if (!column) return "unknown" as const;
+      return column.notNull ? ("notNull" as const) : ("nullable" as const);
+    },
+    caller: "createDrizzleKeyset",
+  };
+
+  if (rowMode) {
+    // The sort is fixed here, so refuse a wrong setup now rather than on page 2.
+    for (const key of spec.keys()) {
+      if (!columns[key]) {
+        throw new Error(
+          `createDrizzleKeyset: compare: "row" needs a column for every sort key, but "${key}" has none`,
+        );
+      }
+    }
+    assertKeysetRowOrder(spec.orderBy(), row);
+  }
+
+  const rowToSql = (where: KeysetWhere): SQL => {
+    const cmp = toKeysetRowComparison(where, row);
+    const targets = cmp.keys.map((key) => columns[key] as AnyColumn);
+    const cols = sql.join(
+      targets.map((t) => sql`${t}`),
+      sql`, `,
+    );
+    const values = sql.join(
+      targets.map((t, i) => sql`${bindIfParam(cmp.values[i], t)}`),
+      sql`, `,
+    );
+    return cmp.op === "gt" ? sql`(${cols}) > (${values})` : sql`(${cols}) < (${values})`;
+  };
 
   const seekToSql = (where: KeysetWhere | null): SQL | undefined => {
     if (!where) return undefined;
+    if (rowMode) return rowToSql(where);
 
     const clauses = where.or
       .map((clause) => {

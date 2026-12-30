@@ -1,5 +1,24 @@
-import { and, asc, desc, eq, gt, lt, or, type SQL } from "drizzle-orm";
-import type { KeysetSortKey, KeysetWhere } from "./keyset.ts";
+import {
+  and,
+  asc,
+  bindIfParam,
+  Column,
+  desc,
+  eq,
+  gt,
+  is,
+  lt,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import type {
+  KeysetCompareOptions,
+  KeysetNullability,
+  KeysetSortKey,
+  KeysetWhere,
+} from "./keyset.ts";
+import { assertKeysetRowOrder, toKeysetRowComparison } from "./keyset.ts";
 
 export type DrizzleKeysetTarget = Parameters<typeof asc>[0];
 
@@ -18,6 +37,29 @@ const resolveColumn = (columns: DrizzleKeysetColumns, key: string): DrizzleKeyse
     throw new Error(`toDrizzleKeyset: missing column mapping for key "${key}"`);
   }
   return col;
+};
+
+/** A Drizzle column reports `notNull`; an `sql` expression reports nothing. */
+const drizzleNullability = (target: DrizzleKeysetTarget | undefined): KeysetNullability => {
+  if (target === undefined || !is(target, Column)) return "unknown";
+  return target.notNull ? "notNull" : "nullable";
+};
+
+/** Render `(a, b) > ($1, $2)`, values bound through each column's driver mapping like `gt()`. */
+const drizzleRowCompare = (
+  targets: DrizzleKeysetTarget[],
+  op: "gt" | "lt",
+  values: unknown[],
+): SQL => {
+  const cols = sql.join(
+    targets.map((t) => sql`${t}`),
+    sql`, `,
+  );
+  const params = sql.join(
+    targets.map((t, i) => sql`${bindIfParam(values[i], t)}`),
+    sql`, `,
+  );
+  return op === "gt" ? sql`(${cols}) > (${params})` : sql`(${cols}) < (${params})`;
 };
 
 /**
@@ -43,11 +85,44 @@ const resolveColumn = (columns: DrizzleKeysetColumns, key: string): DrizzleKeyse
  *   .orderBy(...drizzleKeyset.orderBy(keyset.orderBy(direction)))
  *   .limit(limit);
  * ```
+ *
+ * @example Row comparison: `(published_at, id) < ($1, $2)`
+ * ```ts
+ * // One condition PostgreSQL can use as a single range on an index on (published_at, id).
+ * // Needs every sort column in the same direction and no NULLs: `.notNull()` columns count
+ * // as non-null; list the others (a nullable column the query filters IS NOT NULL, an `sql`
+ * // expression) in `notNull`. Otherwise `where`/`orderBy` throw, naming the key.
+ * const rowKeyset = toDrizzleKeyset(
+ *   { publishedAt: spaces.publishedAt, id: spaces.id },
+ *   { compare: "row" },
+ * );
+ * ```
+ *
+ * @throws From `where`/`orderBy`: a key without a column mapping; with
+ * `compare: "row"`, mixed directions or a key that may be NULL.
  */
-export function toDrizzleKeyset(columns: DrizzleKeysetColumns): DrizzleKeyset {
+export function toDrizzleKeyset<C extends DrizzleKeysetColumns>(
+  columns: C,
+  options: KeysetCompareOptions<Extract<keyof C, string>> = {},
+): DrizzleKeyset {
+  const row = {
+    notNull: options.notNull,
+    nullability: (key: string) => drizzleNullability(columns[key]),
+    caller: "toDrizzleKeyset",
+  };
+
   const where = (keysetWhere: KeysetWhere | null): SQL | undefined => {
     if (keysetWhere == null) {
       return undefined;
+    }
+
+    if (options.compare === "row") {
+      const cmp = toKeysetRowComparison(keysetWhere, row);
+      return drizzleRowCompare(
+        cmp.keys.map((key) => resolveColumn(columns, key)),
+        cmp.op,
+        cmp.values,
+      );
     }
 
     const branches = keysetWhere.or.flatMap((branch) => {
@@ -69,11 +144,13 @@ export function toDrizzleKeyset(columns: DrizzleKeysetColumns): DrizzleKeyset {
     return or(...branches);
   };
 
-  const orderBy = (order: KeysetSortKey[]): SQL[] =>
-    order.map((col) => {
+  const orderBy = (order: KeysetSortKey[]): SQL[] => {
+    if (options.compare === "row") assertKeysetRowOrder(order, row);
+    return order.map((col) => {
       const target = resolveColumn(columns, col.key);
       return col.order === "asc" ? asc(target) : desc(target);
     });
+  };
 
   return { where, orderBy };
 }

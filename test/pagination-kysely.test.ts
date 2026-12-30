@@ -92,3 +92,56 @@ describe("toKyselyKeyset", () => {
     );
   });
 });
+
+describe('toKyselyKeyset compare: "row"', () => {
+  const keyset = createKeysetSpec({
+    sort: [
+      { key: "createdAt", order: "asc" },
+      { key: "id", order: "asc" },
+    ],
+  });
+  const at = new Date("2024-01-01");
+
+  test("renders (a, b) > ($1, $2) with declared keys", () => {
+    const k = toKyselyKeyset(
+      { createdAt: "posts.created_at", id: "posts.id" },
+      { compare: "row", notNull: ["createdAt", "id"] },
+    );
+    const compiled = db
+      .selectFrom("posts")
+      .selectAll()
+      .where(assertNotNull(k.where(keyset.where({ createdAt: at, id: 42 }))))
+      .compile();
+
+    expect(compiled.sql).toBe(
+      'select * from "posts" where (("posts"."created_at", "posts"."id") > ($1, $2))',
+    );
+    expect(compiled.parameters).toEqual([at, 42]);
+    const back = db
+      .selectFrom("posts")
+      .selectAll()
+      .where(assertNotNull(k.where(keyset.where({ createdAt: at, id: 42 }, "backward"))))
+      .compile();
+    expect(back.sql).toContain('(("posts"."created_at", "posts"."id") < ($1, $2))');
+    expect(k.orderBy(keyset.orderBy())).toHaveLength(2);
+  });
+
+  test("refuses undeclared keys and mixed directions", () => {
+    const columns = { createdAt: "posts.created_at", id: "posts.id" };
+    expect(() =>
+      toKyselyKeyset(columns, { compare: "row", notNull: ["id"] }).where(
+        keyset.where({ createdAt: at, id: 1 }),
+      ),
+    ).toThrow('toKyselyKeyset: compare: "row" needs columns that are never NULL, but "createdAt"');
+    expect(() => toKyselyKeyset(columns, { compare: "row" }).orderBy(keyset.orderBy())).toThrow(
+      /no nullability information/,
+    );
+
+    const mixed = createKeysetSpec({ sort: [{ key: "createdAt", order: "desc" }, { key: "id" }] });
+    expect(() =>
+      toKyselyKeyset(columns, { compare: "row", notNull: ["createdAt", "id"] }).where(
+        mixed.where({ createdAt: at, id: 1 }),
+      ),
+    ).toThrow(/mixed asc\/desc/);
+  });
+});

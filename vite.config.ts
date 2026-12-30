@@ -42,6 +42,7 @@ export default defineConfig({
             "test/filters-postgrest.test.ts",
             "test/filters-search-live.test.ts",
             "test/intercept-http.test.ts",
+            "test/pagination-row-compare-pg.test.ts",
             "test/pagination-sql-tag.test.ts",
           ],
           browser: {

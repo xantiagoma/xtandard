@@ -1,5 +1,11 @@
-import type { KeysetSortKey, KeysetSqlColumns, KeysetWhere, ToKeysetSqlOptions } from "./keyset.ts";
-import { toKeysetOrderBySql, toKeysetWhereSql } from "./keyset.ts";
+import type {
+  KeysetCompareOptions,
+  KeysetSortKey,
+  KeysetSqlColumns,
+  KeysetWhere,
+  ToKeysetSqlOptions,
+} from "./keyset.ts";
+import { renderKeysetOrderBySql, renderKeysetWhereSql } from "./keyset.ts";
 
 /**
  * Minimal structural subset of a Knex query builder used by
@@ -17,10 +23,12 @@ export type KnexKeysetQuery = {
 };
 
 /** Options for {@link applyKeysetToKnex}. */
-export type ApplyKeysetToKnexOptions = ToKeysetSqlOptions & {
-  /** Logical key → SQL identifier/expression. Must be server-owned, not request data. */
-  columns: KeysetSqlColumns;
-};
+export type ApplyKeysetToKnexOptions<C extends KeysetSqlColumns = KeysetSqlColumns> =
+  ToKeysetSqlOptions &
+    KeysetCompareOptions<Extract<keyof C, string>> & {
+      /** Logical key → SQL identifier/expression. Must be server-owned, not request data. */
+      columns: C;
+    };
 
 /**
  * Apply a portable keyset `WHERE` + `ORDER BY` to a Knex query builder.
@@ -53,22 +61,43 @@ export type ApplyKeysetToKnexOptions = ToKeysetSqlOptions & {
  * const rows = await q.limit(limit);
  * ```
  *
+ * With `compare: "row"` the seek is one row comparison, `(created_at, id) > (?, ?)`,
+ * for sorts whose columns all go the same way. Column strings carry no
+ * nullability, so list the keys that are never NULL in `notNull`; anything
+ * else throws (mixed directions, an undeclared key), on the first page too.
+ *
+ * ```ts
+ * applyKeysetToKnex(q, keyset.where(cursor, direction), keyset.orderBy(direction), {
+ *   columns: { createdAt: "created_at", id: "id" },
+ *   compare: "row",
+ *   notNull: ["createdAt", "id"],
+ * });
+ * ```
+ *
  * @throws If `options.columns` is missing a key or contains an unsafe SQL
- * identifier.
+ * identifier; with `compare: "row"`, on mixed directions or a key not declared
+ * in `notNull`.
  */
-export function applyKeysetToKnex<TQuery extends KnexKeysetQuery>(
+export function applyKeysetToKnex<
+  TQuery extends KnexKeysetQuery,
+  C extends KeysetSqlColumns = KeysetSqlColumns,
+>(
   query: TQuery,
   where: KeysetWhere | null,
   order: KeysetSortKey[],
-  options: ApplyKeysetToKnexOptions,
+  options: ApplyKeysetToKnexOptions<C>,
 ): TQuery {
-  const whereSql = toKeysetWhereSql(where, options.columns, {
-    paramStart: options.paramStart,
-    placeholder: options.placeholder ?? (() => "?"),
-  });
+  const compare = { compare: options.compare, notNull: options.notNull };
+  const orderSql = renderKeysetOrderBySql(order, options.columns, compare, "applyKeysetToKnex");
+  const whereSql = renderKeysetWhereSql(
+    where,
+    options.columns,
+    { ...compare, paramStart: options.paramStart, placeholder: options.placeholder ?? (() => "?") },
+    "applyKeysetToKnex",
+  );
   if (whereSql.sql) {
     query.whereRaw(whereSql.sql, whereSql.params);
   }
-  query.orderByRaw(toKeysetOrderBySql(order, options.columns));
+  query.orderByRaw(orderSql);
   return query;
 }
