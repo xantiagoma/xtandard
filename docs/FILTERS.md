@@ -120,6 +120,7 @@ Which operators each kind accepts:
 | `ARRAY_COL_OPERATORS`                | `arrayContains` `arrayContained` `arrayOverlaps`          |
 | `UNARY_OPERATORS`                    | `isNull` `isNotNull`                                      |
 | `DATE_PRESET_OPERATORS`              | `is` `before` `after` `between`                           |
+| `DATE_PERIOD_OPERATORS`              | `within` (a period relative to now)                       |
 | `TEXT_OPERATORS` … `ARRAY_OPERATORS` | everything one kind accepts (= `OPERATORS_BY_KIND[kind]`) |
 
 ```ts
@@ -198,7 +199,7 @@ optional subpaths; import the one you already use:
 Each subpath exports the **same names** — `FieldFilterSchema`,
 `ColumnFilterSchema`, `FiltersRequestSchema` (the flat AND list),
 `FilterNodeSchema` (the recursive and/or/not tree), `SortSchema` / `SortItemSchema`,
-`DatePresetSchema`, and the per-kind variant schemas (`TextFilterSchema`, …).
+`DatePresetSchema`, `DateWithinSchema`, and the per-kind variant schemas (`TextFilterSchema`, …).
 Every one validates `timeZone` as a real IANA id and `anchor`/`end` as
 `Temporal.PlainDateTime` strings, and a `*.test-d.ts` asserts each schema's
 inferred output **equals** the model type — so they can't drift. A runtime test
@@ -280,6 +281,96 @@ demi.casa, both come from `@demi.casa/time`: `resolveDateFilter` /
 > whose inclusive upper bound double-counts the boundary
 > ([PG: Don't Do This](https://wiki.postgresql.org/wiki/Don't_Do_This)).
 
+### Periods that move: `within`
+
+A preset is a period around a fixed `anchor`, so "the last 7 days" saved as a preset is
+always the same seven days. A **`within` period** is relative to the moment the filter is
+compiled, so a saved view stays current:
+
+```ts
+{ kind: "date", operator: "within", last: 7, unit: "day", timeZone: "America/Bogota" } // the last 7 days
+{ kind: "date", operator: "within", this: "month", timeZone: "America/Bogota" } // this month
+```
+
+`last` is a positive integer; give `last` + `unit` or `this`, not both; `weekStartsOn` is
+optional. The compiler resolves it at compile time with two more injected options. Every
+adapter's `buildWhere` / `buildFilterNode` (and `compileFilters`) takes them:
+
+- `resolvePeriod: ({ value, now }) => ({ start, end })` gets the period **as it is** and `now`.
+  Its result is rendered like a preset's, as `>= start AND < end`. A `within` filter without
+  it throws, like a preset without `resolveDate`.
+- `now`: the clock, a `Date` or a `() => Date`. The default is the current time. It is read
+  at most once per compile, so every period in one request sees the same instant. Pass it to
+  make results reproducible (tests, a report "as of").
+
+`resolveDate` keeps its 0.10 signature and still gets only presets. One function can serve
+both if it accepts either input. A resolver with Temporal for every unit (the test suite
+runs this exact code):
+
+```ts
+import { Temporal } from "@js-temporal/polyfill";
+import type { DatePeriodResolver, DateUnit } from "@xtandard/lib/filters";
+
+const AMOUNT = { quarter: ["months", 3], halfYear: ["months", 6] } as const;
+const amount = (unit: DateUnit, n: number) =>
+  unit in AMOUNT
+    ? { [AMOUNT[unit as keyof typeof AMOUNT][0]]: n * AMOUNT[unit as keyof typeof AMOUNT][1] }
+    : { [`${unit}s`]: n };
+
+/** The start of the `unit` that contains `z` (weekStartsOn: 0 = Sunday … 6, default 1). */
+function startOf(z: Temporal.ZonedDateTime, unit: DateUnit, weekStartsOn = 1) {
+  switch (unit) {
+    case "year":
+      return z.with({ month: 1, day: 1 }).startOfDay();
+    case "halfYear":
+      return z.with({ month: z.month <= 6 ? 1 : 7, day: 1 }).startOfDay();
+    case "quarter":
+      return z.with({ month: Math.floor((z.month - 1) / 3) * 3 + 1, day: 1 }).startOfDay();
+    case "month":
+      return z.with({ day: 1 }).startOfDay();
+    case "week":
+      return z.subtract({ days: ((z.dayOfWeek % 7) - weekStartsOn + 7) % 7 }).startOfDay();
+    default:
+      return z.round({ smallestUnit: unit, roundingMode: "floor" });
+  }
+}
+
+const resolvePeriod: DatePeriodResolver = ({ value, now }) => {
+  const here = Temporal.Instant.fromEpochMilliseconds(now.getTime()).toZonedDateTimeISO(
+    value.timeZone,
+  );
+  if ("last" in value) {
+    // the last N units up to now: [now - N units, now)
+    return {
+      start: new Date(here.subtract(amount(value.unit, value.last)).epochMilliseconds),
+      end: now,
+    };
+  }
+  // the current unit: [start of it, start of the next)
+  const start = startOf(here, value.this, value.weekStartsOn);
+
+  return {
+    start: new Date(start.epochMilliseconds),
+    end: new Date(start.add(amount(value.this, 1)).epochMilliseconds),
+  };
+};
+
+const { where } = buildWhere({ spec, filters, resolveDate, resolvePeriod, now: new Date() });
+```
+
+The rest of the library handles `within` like any other filter:
+
+- **Schemas:** every schema subpath has `DateWithinSchema`, and `DateFilterSchema` accepts
+  it.
+- **Strictness:** under `unknown: "report" | "refuse"`, a malformed period is `wrong_value`.
+- **URL codec:** operator `wi`, with `l` (last), `u` (unit) or `th` (this, a unit code). For
+  example `{ f: "created", o: "wi", l: 7, u: "d", tz: "UTC" }`.
+- **Describe:** `describePeriod` gives `"in the last 7 days"` and `"this month"`. Pass
+  `describePeriod` to `describeFieldFilter` to translate.
+- **TanStack bridge:** `dateColumn({ within: true })` takes `DatePeriodValue`s. A plain
+  `dateColumn()` keeps its 0.10 type and refuses periods.
+- **Condition fields:** a period arrives as `gte` / `lt` with the resolved `Date`s.
+
 ## The portable compiler
 
 Adapters call the core compiler for you, but you can use it directly to write a
@@ -299,7 +390,7 @@ const { where } = compileFilters({
 Lowering rules (uniform across every adapter):
 
 - A field **not in `spec`**, or whose filter `kind` **mismatches** the spec, is
-  **dropped**.
+  **dropped** (by default; see [Strictness](#strictness-unknown-drop--report--refuse)).
 - `date` preset → `gte` + `lt` (resolved `Date`s).
 - `between` → `gte AND lte`; `notBetween` → `lt OR gt`. **No adapter emits SQL
   `BETWEEN`.**
@@ -319,6 +410,92 @@ flowchart TD
   OP -->|"date preset"| DATE["resolveDate, then<br/>and( gte start, lt end )"]
   OP -->|"anything else"| LEAF["one cond leaf<br/>{ field, op, value or values }"]
 ```
+
+### Strictness: `unknown: "drop" | "report" | "refuse"`
+
+By default a condition the compiler can't use **disappears without a word**, and a filter
+whose only condition disappears becomes "no filter": a typo in a field name shows **every
+row**. Every compile call (`compileFilters`, `compileFilterNode`, every adapter's `build*`,
+the URL codec's `expandFilterNode`/`expandFilters`, `parseSortParam` and the TanStack bridge's
+`toFilters`) takes `unknown` to choose:
+
+| `unknown`          | What happens to a condition it can't use        | Returns                                       |
+| ------------------ | ----------------------------------------------- | --------------------------------------------- |
+| `"drop"` (default) | left out silently: exactly the 0.10 behaviour   | the plain result (`{ where }`, `{ filter }`…) |
+| `"report"`         | left out, and listed                            | the plain result + `dropped: FilterProblem[]` |
+| `"refuse"`         | the whole call fails, listing **every** problem | `Result<plain, FilterIssue[]>`                |
+
+A problem is `{ path, field, problem }`, `problem` one of `unknown_field`, `wrong_kind`,
+`wrong_operator`, `wrong_value`; `path` points into the input (`["filters", 0]`,
+`["node", "nodes", 1, "node"]`, `["compact", "or", 2]`, `["value", 0]`). It works inside
+`not`/`and`/`or` too: under `"refuse"` a `not` around an unknown field is an error, never
+"not nothing". `Result` is the core's tuple (`[value, null] | [null, error]`, the same as
+`tryCatch`), so the error is destructured, not thrown:
+
+```ts
+import { buildWhere, textField } from "@xtandard/lib/filters/drizzle";
+
+const spec = { state: textField({ column: space.state }) };
+const filters = [{ field: "sate", filter: { kind: "text", operator: "eq", value: "public" } }];
+
+buildWhere({ spec, filters }).where; // undefined: every row (0.10, still the default)
+
+const [ok, problems] = buildWhere({ spec, filters, unknown: "refuse" });
+// ok → null, problems → [{ path: ["filters", 0], field: "sate", problem: "unknown_field" }]
+if (problems) return Response.json({ error: "Invalid filters", problems }, { status: 400 });
+ok.where; // SQL | undefined
+
+const { where, dropped } = buildWhere({ spec, filters, unknown: "report" });
+// where → undefined, dropped → [{ path: ["filters", 0], field: "sate", problem: "unknown_field" }]
+```
+
+The return type follows the options (overloads; `FilterOutcome<T, M, L>` names it), and
+`ReturnType<typeof buildWhere>` is still the 0.10 shape. Two details:
+
+- `"drop"` checks only the field and the kind, as 0.10 did; `"report"` and `"refuse"` also
+  check the **operator** (valid for the kind) and the **arguments** (`value`/`values`/`from`+`to`/
+  date preset shape), so a malformed condition that 0.10 passed through to the renderer is a
+  `wrong_operator` / `wrong_value` there.
+- `knex`'s `buildWhereSql`/`buildFilterNodeSql` return a bare fragment in the plain call; with
+  `unknown` or `limits` it is wrapped as `{ fragment }`. The convenience `apply*` helpers
+  (`applyFiltersToKnex`, `applyFiltersToArray`, `applyFiltersToPostgrest`) stay plain: call the
+  `build*` function when you need strictness.
+- `parseSortParam` drops malformed entries (`wrong_value`); pass `fields` (the sortable names)
+  to also drop unknown names (`unknown_field`) instead of leaving them for the adapter.
+
+> **Security:** for filters a user (or a URL) can send, use `unknown: "refuse"`. A mistyped
+> or forged condition then fails the request instead of silently widening it to every row.
+
+### Limits and stack safety
+
+`limits: { depth, conditions, values }` caps a request's size: `depth` is nesting levels (a
+lone condition is 1, each `and`/`or`/`not` adds 1), `conditions` the column conditions in
+total, `values` the `values: [...]` elements in total. They are measured **iteratively,
+before anything recursive runs**, and passing `limits` makes the call return a `Result`:
+
+```ts
+const [ok, problems] = compileFilterNode({
+  spec,
+  node,
+  limits: { depth: 3, conditions: 12, values: 20 },
+});
+// problems → [{ path: ["node", "nodes", 0, "node", "node"], problem: "too_deep", limit: 3 }]
+```
+
+`problem` is `too_deep`, `too_many_conditions` or `too_many_values`, with the `limit` that
+applied. Independently of `limits`, every compiler caps the depth at **`MAX_FILTER_DEPTH`
+(100)** (`limits.depth` can lower it, not raise it): 5,000 nested `not`s used to compile and
+then overflow the stack while rendering (Drizzle's own SQL builder overflows near 1,000
+levels). Past the cap a call with an error channel (`"refuse"` or `limits`) returns the
+`too_deep` error; a plain call throws a `FilterLimitError` (its `issue` is the same object).
+The renderers (`toDrizzleWhere`, `toMongoFilter`, …) throw it too for a hand-built AST deeper
+than any compile produces, and the URL codec measures the compact tree before decoding it.
+
+The ready-made valibot/zod/effect `FilterNodeSchema`s run the same iterative check before
+their recursive validation, so a hostile body fails validation ("a filter nested at most 100
+levels") instead of overflowing the stack; for effect the check runs on decode (not
+`Schema.is`). arktype clones its input recursively before any check can run: call
+`isWithinFilterDepth(input)` from `@xtandard/lib/filters` first.
 
 `CompiledWhere` shape:
 
@@ -912,6 +1089,75 @@ Notes:
   array helpers stay Postgres-only. `drizzle-rqb`'s v1 callback does the same;
   its v2 object can't (see the RQB section).
 
+### Condition fields (a computed condition, not a column)
+
+A field of the spec is usually a column. `conditionField` declares one whose condition is
+**computed**: `where` receives the operator and the value and answers with the adapter's own
+expression. Use it for an `exists (…)` that PostgreSQL turns into a semi-join, a rule over
+several columns (a `state` that is a rule), or a condition that should use its own index ("has
+an open report").
+
+```ts
+import { and, eq, exists, not, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
+import { buildWhere, conditionField, textField } from "@xtandard/lib/filters/drizzle";
+
+const openReports = new QueryBuilder()
+  .select({ one: sql`1` })
+  .from(report)
+  .where(and(eq(report.spaceId, space.id), eq(report.open, true)));
+
+const spec = {
+  state: textField({ column: space.state }),
+  hasOpenReport: conditionField({
+    kind: "boolean",
+    operators: ["eq"],
+    where: ({ value }) => (value ? exists(openReports) : not(exists(openReports))),
+  }),
+};
+buildWhere({
+  spec,
+  filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: true } }],
+});
+// → exists (select 1 from "report" where ("report"."space_id" = "space"."id" and "report"."open" = $1))
+```
+
+Forcing the expression into a column field (`booleanField({ column: sql`exists (…)` })`, a type
+error) renders `exists (…) = $1`. PostgreSQL accepts that, but it plans it as a per-row
+`SubPlan`. A bare `exists`/`not exists` is pulled up into a semi-join or anti-join. The test
+suite checks both plans on real Postgres.
+
+How it fits:
+
+- **The AST doesn't change.** The compiler lowers a condition field's filter like a column's,
+  and the renderer hands each lowered leaf to `where` instead of a column. So `between` arrives
+  as two calls (`gte`, `lte`, ANDed), `notBetween` as `lt` / `gt` (ORed), a `date` preset as
+  `gte` / `lt` with the resolved `Date`s, and `isNull` / `isNotNull` without a value. The
+  argument is typed from `kind` and `operators` (`ConditionCall<K, O>`), e.g.
+  `{ operator: "eq"; value: boolean }`. Return `undefined` to add nothing.
+- **It is a field like any other.** It works inside `not`/`and`/`or` (each renderer negates it
+  its own way: SQL `not (…)`, Mongo `$nor`, Prisma/RQB `NOT`, Elasticsearch `must_not`), with
+  `unknown` (a wrong kind is `wrong_kind`), and with `describeColumnFilter`.
+- **`operators` is an allow-list in every mode.** No column backs the field, so an operator
+  outside it is `wrong_operator`, and it is dropped even under the default `"drop"`.
+
+| Adapter             | `where` answers with                                             |
+| ------------------- | ---------------------------------------------------------------- |
+| `/drizzle`          | `SQL` (or `undefined`)                                           |
+| `/kysely`           | an `Expression<SqlBool>` (`sql<SqlBool>`…``, `eb.exists(…)`)     |
+| `/knex`             | a raw `{ sql, bindings }` fragment (`?` placeholders)            |
+| `/sql-tag`          | a fragment of the `sql` tag, passed as `where`'s second argument |
+| `/memory`           | a row test `(row) => boolean \| null` (`null` = UNKNOWN)         |
+| `/mongo`            | a Mongo filter object (`$elemMatch`, `$expr`, …)                 |
+| `/prisma`           | a Prisma `where` object (relation filters: `some`/`none`)        |
+| `/drizzle-rqb` (v2) | an RQB v2 `where` object (relation filter, `RAW`)                |
+| `/elasticsearch`    | a Query DSL clause (`nested`, `script`, …)                       |
+
+Not supported: `/postgrest` has no expression to hand back (PostgREST filters are
+`column=op.value` pairs; use an embedded-resource filter or a view column instead), and the
+drizzle-rqb **v1** callback builders (`buildRqbV1Where`) keep column-only specs. The TanStack
+bridge needs nothing: its `kinds` just name the field.
+
 ## Sorting
 
 `Sort` is a `{ field, dir }[]`. Parse the compact query form and render it
@@ -922,6 +1168,10 @@ import { parseSortParam, serializeSort } from "@xtandard/lib/filters";
 
 const { sort } = parseSortParam({ value: "createdAt:desc,name:asc" }); // asc/desc, any case; missing → desc; other → dropped
 serializeSort({ sort }); // "createdAt:desc,name:asc"
+
+// strict: `fields` allow-lists the names, `unknown` works as in the compilers
+parseSortParam({ value: "nope:sideways,name:asc", fields: ["name"], unknown: "refuse" });
+// → [null, [{ path: ["value", 0], field: "nope", problem: "unknown_field" }]]
 
 // drizzle / kysely:
 const { orderBy } = buildOrderBy({
@@ -995,6 +1245,28 @@ roughly equivalent verbose Rison was:
 - **Bind once**: `createFilterUrlCodec({ kinds })` returns
   `{ encodeNode, decodeNode, encodeFilters, decodeFilters }` — sugar for plugging
   into a URL-state codec (e.g. `parseAsCodec(risonCodec(...))`).
+- **Strict decode**: `expandFilterNode` / `expandFilters` take `unknown` and
+  `limits` like the compilers (see [Strictness](#strictness-unknown-drop--report--refuse)):
+  a field not in `kinds` is `unknown_field`, an unknown or kind-invalid operator
+  code `wrong_operator`, a bad argument `wrong_value`, with paths into the
+  compact form (`["compact", "or", 2]`). The compact tree is measured
+  iteratively first, so a 5,000-level URL is refused (or throws a
+  `FilterLimitError` in the plain call) instead of overflowing the stack.
+  `createFilterUrlCodec`'s bound `decodeNode`/`decodeFilters` keep the plain
+  `"drop"` behaviour.
+
+  ```ts
+  expandFilterNode({
+    compact: rison.decode(param),
+    kinds,
+    unknown: "refuse",
+    limits: { depth: 4 },
+  });
+  // → [{ node }, null] or [null, problems]
+  ```
+
+- A `within` period is `{ o: "wi", l, u, tz }` (the last `l` units) or
+  `{ o: "wi", th, tz }` (this unit). `ws` is optional in both.
 - The code tables are exported (`OPERATOR_CODE` / `operatorFromCode`,
   `UNIT_CODE` / `unitFromCode`) if you need to read or extend them.
 - **Interactive filter-builders**: by default `decodeNode`/`expandFilterNode`
@@ -1040,6 +1312,14 @@ describeColumnFilter({
   label: "Created",
   describeDate: (f) => formatPreset(f), // your DST-aware label
 }); // "Created Feb 2026"
+
+describeColumnFilter({
+  columnFilter: {
+    field: "createdAt",
+    filter: { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" },
+  },
+  label: "Created",
+}); // "Created in the last 7 days" (built in; pass `describePeriod` to translate)
 ```
 
 ## Resource metadata (backend-driven UIs)
@@ -1130,18 +1410,18 @@ productTable.kinds;
 // → { name: "text", category: "enum", priceCents: "number", inStock: "boolean", sku: "text" }
 ```
 
-| Builder             | Table value                                       | Model filter                                                  |
-| ------------------- | ------------------------------------------------- | ------------------------------------------------------------- |
-| `textColumn`        | `string`                                          | `text` `contains` (or `operator`)                             |
-| `numberColumn`      | `number` (or a numeric string)                    | `number` `eq` (or `operator`)                                 |
-| `numberRangeColumn` | `[min, max]`, either bound open                   | `between` / `gte` / `lte`                                     |
-| `selectColumn`      | one value                                         | `eq` on `enum` (or `kind: "text"`/`"number"`)                 |
-| `multiSelectColumn` | an array of values                                | `inArray` (or `notInArray`) on `enum`/`text`/`number`         |
-| `booleanColumn`     | `boolean`                                         | `boolean` `eq`                                                |
-| `dateColumn`        | a date preset without `kind` (`timeZone` default) | `date` preset (resolved later by your `resolveDate`)          |
-| `arrayColumn`       | an array of values                                | `arrayOverlaps` (has any), or `arrayContains` (has all)       |
-| `filterColumn`      | the filter minus `kind`: `{ operator, value }`…   | any operator of `kind` (for a column with an operator picker) |
-| `customColumn`      | yours                                             | your `toFilter` / `fromFilter`                                |
+| Builder             | Table value                                                                                   | Model filter                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `textColumn`        | `string`                                                                                      | `text` `contains` (or `operator`)                                            |
+| `numberColumn`      | `number` (or a numeric string)                                                                | `number` `eq` (or `operator`)                                                |
+| `numberRangeColumn` | `[min, max]`, either bound open                                                               | `between` / `gte` / `lte`                                                    |
+| `selectColumn`      | one value                                                                                     | `eq` on `enum` (or `kind: "text"`/`"number"`)                                |
+| `multiSelectColumn` | an array of values                                                                            | `inArray` (or `notInArray`) on `enum`/`text`/`number`                        |
+| `booleanColumn`     | `boolean`                                                                                     | `boolean` `eq`                                                               |
+| `dateColumn`        | a date preset without `kind` (`timeZone` default); with `within: true` also a `within` period | `date` preset (your `resolveDate`) or `within` period (your `resolvePeriod`) |
+| `arrayColumn`       | an array of values                                                                            | `arrayOverlaps` (has any), or `arrayContains` (has all)                      |
+| `filterColumn`      | the filter minus `kind`: `{ operator, value }`…                                               | any operator of `kind` (for a column with an operator picker)                |
+| `customColumn`      | yours                                                                                         | your `toFilter` / `fromFilter`                                               |
 
 - **`field`** renames: the table column `price` filters and sorts the model
   field `priceCents`. `bridge.kinds` is keyed by model field, ready for
@@ -1153,7 +1433,9 @@ productTable.kinds;
 - **Unknown column ids are dropped** by `toFilters`, and `fromFilters` drops a
   filter no column can show (an unknown field, another kind, or an operator the
   column doesn't produce, e.g. `startsWith` on a `textColumn()`), keeping the
-  first filter per column.
+  first filter per column. `toFilters(columnFilters, { unknown: "report" | "refuse" })`
+  tells you instead: an unknown column id is `unknown_field`, a value its column
+  can't read is `wrong_value` (an empty value is still just "no filter").
 - **Round trip.** `fromFilters(toFilters(columnFilters))` gives back the same
   state, normalized (`"10"` → `10`, swapped range bounds put in order, empty
   values removed), and `toFilters(fromFilters(filters))` gives back `filters` for
@@ -1431,7 +1713,11 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
 
 - **Allow-list by spec.** Clients send public field names; only fields present
   in the spec (with a matching kind) are emitted — never a client-supplied
-  column. Unknown fields are silently dropped.
+  column. Unknown fields are silently dropped by default: for user-facing filters
+  pass `unknown: "refuse"`, so a typo or a forged field fails the request instead of
+  widening it to every row (see [Strictness](#strictness-unknown-drop--report--refuse)).
+- **Bound the size.** Pass `limits` (`depth`/`conditions`/`values`) for user input;
+  the depth is always capped at `MAX_FILTER_DEPTH` (100), checked without recursion.
 - **Server-owned identifiers.** Adapter column references (Drizzle/Kysely
   columns, Knex/sql-tag identifier strings, Mongo paths, Prisma fields,
   PostgREST columns, Elasticsearch fields) come from your code, not request
@@ -1455,14 +1741,24 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
   `SortItem`, `SortDirection`, `FieldKindSpec`, `ScalarValue`.
 - **Compiled AST:** `CompiledWhere`, `CompiledCond`, `CompiledOp`, `TextMatchOp`.
 - **Compiler:** `compileFilters`, `compileFilterNode`, `DateFilterResolver`,
-  `SqlDialect`, `escapeLike`, `sqlTextOp`.
+  `DatePeriodResolver`, `FilterClock`, `DateResolveOptions`, `SqlDialect`, `escapeLike`,
+  `sqlTextOp`.
+- **Periods:** `DateWithin`, `DATE_PERIOD_OPERATORS`, `describePeriod`, `DescribePeriod`.
+- **Strictness & limits:** `UnknownMode`, `FilterProblem`, `FilterProblemKind`,
+  `FilterLimitProblem`, `FilterIssue`, `FilterLimits`, `FilterPath`, `FilterOutcome`,
+  `StrictnessOptions`, `Result`, `MAX_FILTER_DEPTH`, `FilterLimitError`,
+  `isWithinFilterDepth`.
+- **Condition fields:** `ConditionCall`, `AnyConditionCall`, `OperatorOf`,
+  `ConditionFieldBase`, `conditionCall`, `isConditionField` (each adapter exports its own
+  typed `conditionField`).
 - **Compact URL codec:** `compactFilterNode`, `expandFilterNode`,
   `compactFilters`, `expandFilters`, `createFilterUrlCodec`, `OPERATOR_CODE`,
   `operatorFromCode`, `UNIT_CODE`, `unitFromCode`, `CompactNode`, `CompactLeaf`.
 - **Operators:** `OPERATORS_BY_KIND` and the `*_OPERATORS` constants +
   `*Operator` types.
-- **Sort:** `parseSortParam`, `serializeSort`.
-- **Describe:** `describeFieldFilter`, `describeColumnFilter`, `DescribeDate`.
+- **Sort:** `parseSortParam` (+ `fields`, `unknown`), `serializeSort`, `SortParamInput`.
+- **Describe:** `describeFieldFilter`, `describeColumnFilter`, `DescribeDate`,
+  `describePeriod`, `DescribePeriod`.
 - **Resource metadata:** `ResourceMetadata`, `FieldMetadata`, `FieldOption`,
   `ResourceCrud`, `PaginationStyle`.
 - **Pagination re-exports:** `parsePaginationParams`, `fromRelayArgs`,
@@ -1472,7 +1768,7 @@ fields, so an adapter only maps the 19 normalized leaf ops (`CompiledOp`) + and/
 
 The four ready-made schema subpaths export the **same names**: `FieldFilterSchema`,
 `TextFilterSchema`, `NumberFilterSchema`, `EnumFilterSchema`, `BooleanFilterSchema`,
-`DateFilterSchema`, `DatePresetSchema`, `ArrayFilterSchema`, `ColumnFilterSchema`,
+`DateFilterSchema`, `DatePresetSchema`, `DateWithinSchema`, `ArrayFilterSchema`, `ColumnFilterSchema`,
 `FiltersRequestSchema`, `FilterNodeSchema`, `SortItemSchema`, `SortSchema`. Peer is
 the matching validator (`valibot` / `zod` / `arktype` / `effect`). For effect 4,
 `@xtandard/lib/filters/effect/v4` exports the same names (`/effect` stays on
@@ -1485,25 +1781,26 @@ type.
   `globalFilterNode`, `toFilterNode`, `toSort`, `fromSort`), `TableGlobalFilterOptions`.
 - **Column builders:** `textColumn`, `numberColumn`, `numberRangeColumn`, `selectColumn`,
   `multiSelectColumn`, `booleanColumn`, `dateColumn`, `arrayColumn`, `filterColumn`,
-  `customColumn` → `TableColumnSpec`; inference: `InferTableFilterValues`, `InferTableKinds`.
+  `customColumn` → `TableColumnSpec`; inference: `InferTableFilterValues`, `InferTableKinds`;
+  date values `DatePresetValue`, `DatePeriodValue`.
 - **Sort / pagination:** `toSort`, `fromSort`, `toPagination`, `fromPagination`,
   `tablePaginationOptions`, `toCursorPagination`, `rememberCursor`, `TableCursors`.
 - **State types:** `TableColumnFiltersState`, `TableSortingState`, `TablePaginationState`.
 
 ### Adapters
 
-| Entry            | Peer                       | Key exports                                                                                                                                                                                                                                          |
-| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/drizzle`       | `drizzle-orm` (v0.45 ∪ v1) | `buildWhere`, `buildFilterNode`, `toDrizzleWhere`, `buildOrderBy`, `createDrizzleKeyset`, `combineWhere`, `dateField`/…, `FieldSpec`, `FilterSpec`, `ColumnOf`                                                                                       |
-| `/drizzle-rqb`   | —                          | v2 (object): `buildWhere`, `buildFilterNode`, `toDrizzleRqbWhere`, `DrizzleRqbWhere`. v1 (callback): `buildRqbV1Where`, `buildRqbV1FilterNode`, `toDrizzleRqbV1Callback`, `RqbV1Operators`, `RqbV1Sql`. Shared `dateField`/…, `DrizzleRqbFilterSpec` |
-| `/kysely`        | `kysely`                   | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toKyselyWhere`, `dateField`/…, `KyselyFilterSpec`, `SqlDialect`                                                                                                                                    |
-| `/knex`          | —                          | `buildWhereSql`, `buildFilterNodeSql`, `applyFiltersToKnex`, `toFilterWhereSql`, `dateField`/…, `KnexFilterSpec`, `SqlDialect`                                                                                                                       |
-| `/sql-tag`       | —                          | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toSqlTagWhere`, `dateField`/…, `SqlTagFilterSpec`, `SqlTag`, `SqlTagFragment`, `SqlDialect`                                                                                                        |
-| `/mongo`         | —                          | `buildFilter`, `buildFilterNode`, `toMongoFilter`, `dateField`/…, `MongoFilterSpec`, `MongoFilter`                                                                                                                                                   |
-| `/prisma`        | —                          | `buildWhere`, `buildFilterNode`, `toPrismaWhere`, `dateField`/…, `PrismaFilterSpec`, `PrismaWhere`                                                                                                                                                   |
-| `/memory`        | —                          | `buildFilterPredicate`, `buildFilterNodePredicate`, `toFilterPredicate`, `applyFiltersToArray`, `buildComparator`, `createMemoryKeyset`, `createMemoryPaginator`, `dateField`/…, `MemoryFilterSpec`, `MemoryDialect`                                 |
-| `/postgrest`     | —                          | `buildParams`, `buildFilterNode`, `toPostgrestParams`, `applyParamsToPostgrest`, `applyFiltersToPostgrest`, `buildOrder`, `formatOrder`, `createPostgrestKeyset`, `dateField`/…, `PostgrestFilterSpec`, `PostgrestParams`, `PostgrestOrderTerm`      |
-| `/elasticsearch` | —                          | `buildQuery`, `buildFilterNode`, `toElasticsearchQuery`, `buildSort`, `createElasticsearchKeyset`, `dateField`/…, `ElasticsearchFilterSpec`, `ElasticsearchQuery`, `ElasticsearchSort`                                                               |
+| Entry            | Peer                       | Key exports                                                                                                                                                                                                                                                            |
+| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/drizzle`       | `drizzle-orm` (v0.45 ∪ v1) | `buildWhere`, `buildFilterNode`, `toDrizzleWhere`, `conditionField`, `buildOrderBy`, `createDrizzleKeyset`, `combineWhere`, `dateField`/…, `FieldSpec`, `FilterSpec`, `ColumnOf`                                                                                       |
+| `/drizzle-rqb`   | —                          | v2 (object): `buildWhere`, `buildFilterNode`, `toDrizzleRqbWhere`, `conditionField`, `DrizzleRqbWhere`. v1 (callback): `buildRqbV1Where`, `buildRqbV1FilterNode`, `toDrizzleRqbV1Callback`, `RqbV1Operators`, `RqbV1Sql`. Shared `dateField`/…, `DrizzleRqbFilterSpec` |
+| `/kysely`        | `kysely`                   | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toKyselyWhere`, `conditionField`, `dateField`/…, `KyselyFilterSpec`, `SqlDialect`                                                                                                                                    |
+| `/knex`          | —                          | `buildWhereSql`, `buildFilterNodeSql`, `applyFiltersToKnex`, `toFilterWhereSql`, `conditionField`, `dateField`/…, `KnexFilterSpec`, `SqlDialect`                                                                                                                       |
+| `/sql-tag`       | —                          | `buildWhere`, `buildFilterNode`, `buildOrderBy`, `toSqlTagWhere`, `conditionField`, `dateField`/…, `SqlTagFilterSpec`, `SqlTag`, `SqlTagFragment`, `SqlDialect`                                                                                                        |
+| `/mongo`         | —                          | `buildFilter`, `buildFilterNode`, `toMongoFilter`, `conditionField`, `dateField`/…, `MongoFilterSpec`, `MongoFilter`                                                                                                                                                   |
+| `/prisma`        | —                          | `buildWhere`, `buildFilterNode`, `toPrismaWhere`, `conditionField`, `dateField`/…, `PrismaFilterSpec`, `PrismaWhere`                                                                                                                                                   |
+| `/memory`        | —                          | `buildFilterPredicate`, `buildFilterNodePredicate`, `toFilterPredicate`, `conditionField`, `applyFiltersToArray`, `buildComparator`, `createMemoryKeyset`, `createMemoryPaginator`, `dateField`/…, `MemoryFilterSpec`, `MemoryDialect`                                 |
+| `/postgrest`     | —                          | `buildParams`, `buildFilterNode`, `toPostgrestParams`, `applyParamsToPostgrest`, `applyFiltersToPostgrest`, `buildOrder`, `formatOrder`, `createPostgrestKeyset`, `dateField`/…, `PostgrestFilterSpec`, `PostgrestParams`, `PostgrestOrderTerm`                        |
+| `/elasticsearch` | —                          | `buildQuery`, `buildFilterNode`, `toElasticsearchQuery`, `conditionField`, `buildSort`, `createElasticsearchKeyset`, `dateField`/…, `ElasticsearchFilterSpec`, `ElasticsearchQuery`, `ElasticsearchSort`                                                               |
 
 ## Gotchas & FAQ
 

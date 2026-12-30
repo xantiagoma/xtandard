@@ -143,6 +143,9 @@ export const EQUALITY_OPERATORS = ["eq", "ne"] as const;
  */
 export const DATE_PRESET_OPERATORS = ["is", "before", "after", "between"] as const;
 
+/** The `date` operator of a period relative to now ({@link DateWithin}): `within`. */
+export const DATE_PERIOD_OPERATORS = ["within"] as const;
+
 /**
  * Every operator the `text` kind accepts (scalar + set + unary), for a UI
  * operator picker. Same list as `OPERATORS_BY_KIND.text`.
@@ -221,10 +224,14 @@ export const BOOLEAN_OPERATORS = [...EQUALITY_OPERATORS, ...UNARY_OPERATORS] as 
  * ```ts
  * import { DATE_OPERATORS } from "@xtandard/lib/filters";
  *
- * DATE_OPERATORS; // → ["is", "before", "after", "between", "isNull", "isNotNull"]
+ * DATE_OPERATORS; // → ["is", "before", "after", "between", "within", "isNull", "isNotNull"]
  * ```
  */
-export const DATE_OPERATORS = [...DATE_PRESET_OPERATORS, ...UNARY_OPERATORS] as const;
+export const DATE_OPERATORS = [
+  ...DATE_PRESET_OPERATORS,
+  ...DATE_PERIOD_OPERATORS,
+  ...UNARY_OPERATORS,
+] as const;
 
 /**
  * Every operator the `array` kind accepts (array-column + unary), for a UI

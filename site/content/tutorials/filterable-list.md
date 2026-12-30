@@ -168,10 +168,27 @@ in the user's text escaped. If you want to see the driver-neutral form, call `co
 `@xtandard/lib/filters` yourself: it returns the `CompiledWhere` tree that every adapter renders. The
 [compiler and adapters](@BASE@/filters/adapters/) page explains how it is lowered.
 
+:::tip[Refuse what you can't use]
+By default a condition on an unknown field (a typo, a stale URL) is dropped, and a request whose only
+condition is dropped lists **every** product. For filters a user can send, pass `unknown: "refuse"`:
+`buildWhere` then returns a `Result` tuple, and the problems name each bad condition.
+
+```ts
+const [ok, problems] = buildWhere({ spec: productSpec, filters: parsed.output, unknown: "refuse" });
+if (problems) return Response.json({ error: "Invalid filters", problems }, { status: 400 });
+// ok.where → the SQL
+```
+
+`limits: { depth, conditions, values }` caps the size the same way. See
+[strictness](@BASE@/filters/adapters/#strictness-unknown-drop--report--refuse).
+:::
+
 :::tip
 This tutorial has no `date` filters. If you add a `dateField`, pass a `resolveDate` function to
 `buildWhere`; a date preset without one throws. See
-[the `date` kind is injected](@BASE@/filters/#the-date-kind-is-injected).
+[the `date` kind is injected](@BASE@/filters/#the-date-kind-is-injected). For a period that moves with the clock ("the last 7 days", "this
+month"), use a `within` filter and pass `resolvePeriod` (and `now`, to fix the clock). See
+[periods that move](@BASE@/filters/#periods-that-move-within).
 :::
 
 ## 5. Sort with a keyset and paginate
@@ -240,8 +257,10 @@ limit $9
 
 :::caution
 `parseSortParam` accepts `asc`/`desc` in any case, reads a missing direction as `desc`, and drops an
-entry with any other direction. It does not check field names.
-The `Object.hasOwn` filter is what keeps the sort on allowed columns. Use `Object.hasOwn` rather than
+entry with any other direction. It does not check field names unless you pass `fields`
+(`parseSortParam({ value, fields: Object.keys(sortColumns), unknown: "refuse" })` refuses an unknown
+name instead of dropping it). Without `fields`, the `Object.hasOwn` filter is what keeps the sort on
+allowed columns. Use `Object.hasOwn` rather than
 `in`, which would also accept inherited names such as `toString`.
 :::
 

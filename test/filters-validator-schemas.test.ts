@@ -6,6 +6,7 @@ import { Schema as Schema4 } from "effect-v4";
 import { type } from "arktype";
 
 import type { ColumnFilter } from "../src/filters/types.ts";
+import { isWithinFilterDepth, MAX_FILTER_DEPTH } from "../src/filters/index.ts";
 import * as valibot from "../src/filters/schemas.ts";
 import * as zod from "../src/filters/schemas-zod.ts";
 import * as ark from "../src/filters/schemas-arktype.ts";
@@ -64,6 +65,15 @@ const preset = {
   timeZone: "America/Los_Angeles",
   anchor: "2026-02-01T00:00:00",
 } as const;
+
+const lastWeek = {
+  kind: "date",
+  operator: "within",
+  last: 7,
+  unit: "day",
+  timeZone: "America/Bogota",
+} as const;
+const thisMonth = { kind: "date", operator: "within", this: "month", timeZone: "UTC" } as const;
 
 const leaf = (field: string, filter: unknown) => ({ type: "column", field, filter });
 const openLeaf = leaf("status", { kind: "enum", operator: "eq", value: "open" });
@@ -149,9 +159,27 @@ const fixtures: Record<SchemaName, { valid: unknown[]; invalid: unknown[] }> = {
       { ...preset, operator: "eq" },
     ],
   },
+  DateWithinSchema: {
+    valid: [lastWeek, thisMonth, { ...thisMonth, this: "week", weekStartsOn: 1 }],
+    invalid: [
+      { ...lastWeek, last: 0 },
+      { ...lastWeek, last: 1.5 },
+      { ...lastWeek, last: "7" },
+      { ...lastWeek, unit: "fortnight" },
+      { ...lastWeek, timeZone: "Mars/Olympus" },
+      { kind: "date", operator: "within", unit: "day", timeZone: "UTC" }, // neither last nor this
+      { ...thisMonth, this: "fortnight" },
+      { ...thisMonth, weekStartsOn: 7 },
+      { ...thisMonth, operator: "is" },
+    ],
+  },
   DateFilterSchema: {
-    valid: [preset, { kind: "date", operator: "isNull" }],
-    invalid: [{ kind: "date", operator: "eq", value: "2026-02-01" }, { kind: "date" }],
+    valid: [preset, lastWeek, thisMonth, { kind: "date", operator: "isNull" }],
+    invalid: [
+      { kind: "date", operator: "eq", value: "2026-02-01" },
+      { kind: "date" },
+      { ...lastWeek, last: -1 },
+    ],
   },
   ArrayFilterSchema: {
     valid: [
@@ -290,4 +318,40 @@ test("every library exports exactly the same schema names", () => {
   expect(names(effect)).toEqual(names(valibot));
   expect(names(effect4)).toEqual(names(valibot));
   expect(names(ark)).toEqual(names(valibot));
+});
+
+describe("FilterNodeSchema refuses a hostile depth before recursing", () => {
+  let deep: unknown = {
+    type: "column",
+    field: "a",
+    filter: { kind: "boolean", operator: "isNull" },
+  };
+  for (let i = 0; i < 5000; i += 1) deep = { type: "not", node: deep };
+  let ok: unknown = { type: "column", field: "a", filter: { kind: "boolean", operator: "isNull" } };
+  for (let i = 0; i < MAX_FILTER_DEPTH - 1; i += 1) ok = { type: "not", node: ok };
+
+  test("valibot / zod: a validation issue, not a stack overflow", () => {
+    expect(v.safeParse(valibot.FilterNodeSchema, deep).issues?.[0]?.message).toBe(
+      "a filter nested at most 100 levels",
+    );
+    expect(zod.FilterNodeSchema.safeParse(deep).error?.issues[0]?.message).toBe(
+      "a filter nested at most 100 levels",
+    );
+    expect(v.safeParse(valibot.FilterNodeSchema, ok).success).toBe(true);
+    expect(zod.FilterNodeSchema.safeParse(ok).success).toBe(true);
+  });
+
+  test("effect 3 / 4: decoding fails (the depth check runs on decode)", () => {
+    expect(Schema.decodeUnknownEither(effect.FilterNodeSchema)(deep)._tag).toBe("Left");
+    expect(() => Schema4.decodeUnknownSync(effect4.FilterNodeSchema)(deep)).toThrow(
+      "a filter nested at most 100 levels",
+    );
+    expect(Schema.decodeUnknownEither(effect.FilterNodeSchema)(ok)._tag).toBe("Right");
+    expect(Schema4.decodeUnknownSync(effect4.FilterNodeSchema)(ok)).toEqual(ok);
+  });
+
+  test("arktype: isWithinFilterDepth is the documented pre-check", () => {
+    expect(isWithinFilterDepth(deep)).toBe(false);
+    expect(isWithinFilterDepth(ok)).toBe(true);
+  });
 });

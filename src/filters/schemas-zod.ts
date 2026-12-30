@@ -22,6 +22,7 @@
 import { z } from "zod";
 
 import type { FilterNode } from "./types.ts";
+import { FILTER_DEPTH_MESSAGE, isWithinFilterDepth } from "./strict.ts";
 import { DATE_UNITS, isIanaTimeZone, isPlainDateTimeString } from "./refine.ts";
 import {
   ARRAY_COL_OPERATORS,
@@ -183,9 +184,42 @@ export const DatePresetSchema = z.object({
   weekStartsOn: z.number().int().min(0).max(6).optional(),
 });
 
+const WeekStartsOn = z.number().int().min(0).max(6).optional();
+const DateWithinLast = z.object({
+  kind: z.literal("date"),
+  operator: z.literal("within"),
+  last: z.number().int().min(1),
+  unit: z.enum(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+const DateWithinThis = z.object({
+  kind: z.literal("date"),
+  operator: z.literal("within"),
+  this: z.enum(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import { DateWithinSchema } from "@xtandard/lib/filters/zod";
+ *
+ * DateWithinSchema.safeParse({ kind: "date", operator: "within", this: "month", timeZone: "UTC" }).success; // → true
+ * DateWithinSchema.safeParse({ kind: "date", operator: "within", last: 1.5, unit: "day", timeZone: "UTC" }).success; // → false
+ * ```
+ */
+export const DateWithinSchema = z.union([DateWithinLast, DateWithinThis]);
+
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -200,6 +234,8 @@ export const DatePresetSchema = z.object({
  */
 export const DateFilterSchema = z.union([
   DatePresetSchema,
+  DateWithinLast,
+  DateWithinThis,
   z.object({ kind: z.literal("date"), operator: z.enum(UNARY_OPERATORS) }),
 ]);
 
@@ -331,6 +367,8 @@ export const SortSchema = z.array(SortItemSchema);
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), annotated as
  * `z.ZodType<FilterNode>` for recursion without a cast.
+ * A tree nested deeper than `MAX_FILTER_DEPTH` (100) levels fails validation
+ * before the recursive part runs, so a hostile body can't overflow the stack.
  *
  * @example
  * ```ts
@@ -352,11 +390,16 @@ export const SortSchema = z.array(SortItemSchema);
  * // → false (unknown connective)
  * ```
  */
-export const FilterNodeSchema: z.ZodType<FilterNode> = z.lazy(() =>
+export const FilterNodeSchema: z.ZodType<FilterNode> = z
+  // measured iteratively first: past MAX_FILTER_DEPTH the recursive tree below never runs
+  .custom<FilterNode>(isWithinFilterDepth, FILTER_DEPTH_MESSAGE)
+  .pipe(z.lazy(() => FilterNodeTree));
+
+const FilterNodeTree: z.ZodType<FilterNode, FilterNode> = z.lazy(() =>
   z.union([
     z.object({ type: z.literal("column"), field: z.string(), filter: FieldFilterSchema }),
-    z.object({ type: z.literal("and"), nodes: z.array(FilterNodeSchema) }),
-    z.object({ type: z.literal("or"), nodes: z.array(FilterNodeSchema) }),
-    z.object({ type: z.literal("not"), node: FilterNodeSchema }),
+    z.object({ type: z.literal("and"), nodes: z.array(FilterNodeTree) }),
+    z.object({ type: z.literal("or"), nodes: z.array(FilterNodeTree) }),
+    z.object({ type: z.literal("not"), node: FilterNodeTree }),
   ]),
 );

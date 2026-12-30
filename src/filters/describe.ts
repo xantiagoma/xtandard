@@ -1,4 +1,4 @@
-import type { ColumnFilter, DatePreset, FieldFilter } from "./types.ts";
+import type { ColumnFilter, DatePreset, DateUnit, DateWithin, FieldFilter } from "./types.ts";
 
 /**
  * Frontend-safe human labels for active filters (chips, summaries). No drizzle,
@@ -44,6 +44,44 @@ function renderValue(value: string | number | boolean): string {
 /** Render a `date`-preset filter to text. Supply via {@link describeFieldFilter}. */
 export type DescribeDate = (filter: DatePreset, locale?: string) => string;
 
+/** Render a `within` period to text. Supply via {@link describeFieldFilter} to translate it. */
+export type DescribePeriod = (filter: DateWithin, locale?: string) => string;
+
+const UNIT_LABELS: Record<DateUnit, [one: string, many: string]> = {
+  millisecond: ["millisecond", "milliseconds"],
+  second: ["second", "seconds"],
+  minute: ["minute", "minutes"],
+  hour: ["hour", "hours"],
+  day: ["day", "days"],
+  week: ["week", "weeks"],
+  month: ["month", "months"],
+  quarter: ["quarter", "quarters"],
+  halfYear: ["half-year", "half-years"],
+  year: ["year", "years"],
+};
+
+/**
+ * The built-in English label of a `within` period: `"in the last 7 days"`, `"in the last
+ * day"`, `"this month"`. `describeFieldFilter` uses it unless given `describePeriod`.
+ *
+ * @example
+ * ```ts
+ * import { describePeriod } from "@xtandard/lib/filters";
+ *
+ * describePeriod({ kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" }); // → "in the last 7 days"
+ * describePeriod({ kind: "date", operator: "within", this: "month", timeZone: "UTC" }); // → "this month"
+ * ```
+ */
+export function describePeriod(filter: DateWithin): string {
+  if ("last" in filter) {
+    const [one, many] = UNIT_LABELS[filter.unit] ?? [filter.unit, filter.unit];
+
+    return filter.last === 1 ? `in the last ${one}` : `in the last ${filter.last} ${many}`;
+  }
+
+  return `this ${(UNIT_LABELS[filter.this] ?? [filter.this])[0]}`;
+}
+
 /**
  * A short, human description of a single field filter (no field name), for
  * chips and summaries. A `date` preset uses `describeDate` when given;
@@ -62,6 +100,12 @@ export type DescribeDate = (filter: DatePreset, locale?: string) => string;
  * describeFieldFilter({ filter: { kind: "date", operator: "isNull" } }); // → "is empty"
  * ```
  *
+ * @example A `within` period (built-in English label, or your own `describePeriod`)
+ * ```ts
+ * describeFieldFilter({ filter: { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" } });
+ * // → "in the last 7 days"
+ * ```
+ *
  * @example A date preset with an injected label
  * ```ts
  * describeFieldFilter({
@@ -74,10 +118,14 @@ export function describeFieldFilter(input: {
   filter: FieldFilter;
   locale?: string;
   describeDate?: DescribeDate;
+  describePeriod?: DescribePeriod;
 }): string {
   const f = input.filter;
 
   if (f.kind === "date") {
+    if (f.operator === "within") {
+      return input.describePeriod ? input.describePeriod(f, input.locale) : describePeriod(f);
+    }
     if ("anchor" in f) {
       return input.describeDate ? input.describeDate(f, input.locale) : label(f.operator);
     }
@@ -115,12 +163,14 @@ export function describeColumnFilter(input: {
   label?: string;
   locale?: string;
   describeDate?: DescribeDate;
+  describePeriod?: DescribePeriod;
 }): string {
   const name = input.label ?? input.columnFilter.field;
   const desc = describeFieldFilter({
     filter: input.columnFilter.filter,
     locale: input.locale,
     describeDate: input.describeDate,
+    describePeriod: input.describePeriod,
   });
 
   return `${name} ${desc}`;
