@@ -511,7 +511,8 @@ than any compile produces, and the URL codec measures the compact tree before de
 The ready-made valibot/zod/effect `FilterNodeSchema`s run the same iterative check before
 their recursive validation, so a hostile body fails validation ("a filter nested at most 100
 levels") instead of overflowing the stack; for effect the check runs on decode (not
-`Schema.is`). arktype clones its input recursively before any check can run: call
+`Schema.is`). arktype and TypeBox walk their input recursively before any check can run
+(arktype clones it; TypeBox's `Value.Parse` clones it and `Value.Check` recurses), so call
 `isWithinFilterDepth(input)` from `@xtandard/lib/filters` first.
 
 `CompiledWhere` shape:

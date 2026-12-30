@@ -204,9 +204,43 @@ export const DatePresetSchema = Type.Object({
   weekStartsOn: Type.Optional(Type.Integer({ minimum: 0, maximum: 6 })),
 });
 
+const WeekStartsOn = Type.Optional(Type.Integer({ minimum: 0, maximum: 6 }));
+const DateWithinLast = Type.Object({
+  kind: Type.Literal("date"),
+  operator: Type.Literal("within"),
+  last: Type.Integer({ minimum: 1 }),
+  unit: Type.Enum(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+const DateWithinThis = Type.Object({
+  kind: Type.Literal("date"),
+  operator: Type.Literal("within"),
+  this: Type.Enum(DATE_UNITS),
+  timeZone: TimeZone,
+  weekStartsOn: WeekStartsOn,
+});
+
+/**
+ * Validates a `within` period (the model's `DateWithin`): `{ last: N, unit }` (N a positive
+ * integer) or `{ this: unit }`, a real IANA `timeZone`, and an optional `weekStartsOn`
+ * integer 0–6. It is resolved when the filter is compiled, against the caller's clock.
+ *
+ * @example
+ * ```ts
+ * import { Value } from "typebox/value";
+ * import { DateWithinSchema } from "@xtandard/lib/filters/typebox";
+ *
+ * Value.Check(DateWithinSchema, { kind: "date", operator: "within", last: 7, unit: "day", timeZone: "UTC" }); // → true
+ * Value.Check(DateWithinSchema, { kind: "date", operator: "within", last: 0, unit: "day", timeZone: "UTC" }); // → false
+ * ```
+ */
+export const DateWithinSchema = Type.Union([DateWithinLast, DateWithinThis]);
+
 /**
  * Validates a `date`-kind field filter (the model's `DateFilter`): a period
- * preset (see `DatePresetSchema`) or a unary `isNull`/`isNotNull`.
+ * preset (see `DatePresetSchema`), a `within` period (see `DateWithinSchema`) or a unary
+ * `isNull`/`isNotNull`.
  *
  * @example
  * ```ts
@@ -222,6 +256,8 @@ export const DatePresetSchema = Type.Object({
  */
 export const DateFilterSchema = Type.Union([
   DatePresetSchema,
+  DateWithinLast,
+  DateWithinThis,
   Type.Object({ kind: Type.Literal("date"), operator: Type.Enum(UNARY_OPERATORS) }),
 ]);
 
@@ -365,6 +401,19 @@ export const SortSchema = Type.Array(SortItemSchema);
  * wrapped in `Type.Unsafe<FilterNode>` so its `Static` type is exactly the
  * model's `FilterNode` (the inferred cyclic type unrolls one level at a time and
  * is only assignable to it). `Type.Unsafe` changes the type, not the schema.
+ *
+ * TypeBox walks its input recursively before any check of ours could run (`Value.Parse`
+ * clones it, `Value.Check` recurses), so a very deep body overflows the stack inside TypeBox:
+ * run `isWithinFilterDepth(input)` (from `@xtandard/lib/filters`) first on untrusted input.
+ *
+ * @example Untrusted input: check the depth first
+ * ```ts
+ * import { isWithinFilterDepth } from "@xtandard/lib/filters";
+ *
+ * const body: unknown = await req.json();
+ * if (!isWithinFilterDepth(body)) return new Response("filter too deep", { status: 400 });
+ * const node = Value.Parse(FilterNodeSchema, body);
+ * ```
  *
  * @example
  * ```ts

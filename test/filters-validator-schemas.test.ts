@@ -380,8 +380,13 @@ describe("FilterNodeSchema refuses a hostile depth before recursing", () => {
     expect(Schema4.decodeUnknownSync(effect4.FilterNodeSchema)(ok)).toEqual(ok);
   });
 
-  test("arktype: isWithinFilterDepth is the documented pre-check", () => {
+  test("arktype / typebox: isWithinFilterDepth is the documented pre-check", () => {
     expect(isWithinFilterDepth(deep)).toBe(false);
     expect(isWithinFilterDepth(ok)).toBe(true);
+    // the pattern the docs give: check the depth, then validate
+    const parse = (input: unknown) =>
+      isWithinFilterDepth(input) ? Value.Parse(typebox.FilterNodeSchema, input) : null;
+    expect(parse(deep)).toBeNull();
+    expect(parse(ok)).toEqual(ok);
   });
 });
