@@ -22,6 +22,7 @@
 import { z } from "zod";
 
 import type { FilterNode } from "./types.ts";
+import { FILTER_DEPTH_MESSAGE, isWithinFilterDepth } from "./strict.ts";
 import { DATE_UNITS, isIanaTimeZone, isPlainDateTimeString } from "./refine.ts";
 import {
   ARRAY_COL_OPERATORS,
@@ -331,6 +332,8 @@ export const SortSchema = z.array(SortItemSchema);
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), annotated as
  * `z.ZodType<FilterNode>` for recursion without a cast.
+ * A tree nested deeper than `MAX_FILTER_DEPTH` (100) levels fails validation
+ * before the recursive part runs, so a hostile body can't overflow the stack.
  *
  * @example
  * ```ts
@@ -352,11 +355,16 @@ export const SortSchema = z.array(SortItemSchema);
  * // → false (unknown connective)
  * ```
  */
-export const FilterNodeSchema: z.ZodType<FilterNode> = z.lazy(() =>
+export const FilterNodeSchema: z.ZodType<FilterNode> = z
+  // measured iteratively first: past MAX_FILTER_DEPTH the recursive tree below never runs
+  .custom<FilterNode>(isWithinFilterDepth, FILTER_DEPTH_MESSAGE)
+  .pipe(z.lazy(() => FilterNodeTree));
+
+const FilterNodeTree: z.ZodType<FilterNode, FilterNode> = z.lazy(() =>
   z.union([
     z.object({ type: z.literal("column"), field: z.string(), filter: FieldFilterSchema }),
-    z.object({ type: z.literal("and"), nodes: z.array(FilterNodeSchema) }),
-    z.object({ type: z.literal("or"), nodes: z.array(FilterNodeSchema) }),
-    z.object({ type: z.literal("not"), node: FilterNodeSchema }),
+    z.object({ type: z.literal("and"), nodes: z.array(FilterNodeTree) }),
+    z.object({ type: z.literal("or"), nodes: z.array(FilterNodeTree) }),
+    z.object({ type: z.literal("not"), node: FilterNodeTree }),
   ]),
 );

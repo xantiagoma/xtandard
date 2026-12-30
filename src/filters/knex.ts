@@ -1,10 +1,26 @@
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
   type SqlDialect,
   sqlTextOp,
 } from "./compile.ts";
+import { assertCompiledDepth, FilterLimitError, returnsResult, shapeOutcome } from "./strict.ts";
+import type {
+  AnyConditionCall,
+  FilterLimits,
+  FilterOutcome,
+  StrictnessOptions,
+  UnknownMode,
+} from "./types.ts";
+import {
+  compileSpecOf,
+  conditionCall,
+  conditionFor,
+  conditionsOf,
+  makeConditionField,
+  type ConditionFieldOf,
+} from "./condition.ts";
 import type { ColumnFilter, CompiledCond, CompiledWhere, FieldKind, FilterNode } from "./types.ts";
 
 export type { SqlDialect } from "./compile.ts";
@@ -127,6 +143,40 @@ export const booleanField = make("boolean");
  * ```
  */
 export const arrayField = make("array");
+
+/** A condition field (see {@link conditionField}): kind, allowed operators and its `where`. */
+export type KnexConditionFieldSpec = ConditionFieldOf<Fragment, []>;
+
+/**
+ * Allow-list a public field whose condition is **computed**, not a column: `where` receives the
+ * operator and the value and answers with a raw `{ sql, bindings }` fragment (`?` placeholders,
+ * as `whereRaw` takes them). It works like any field: inside `not`/`and`/`or`, with `unknown` (an operator
+ * outside `operators` is `wrong_operator`, in every mode) and with `describeColumnFilter`. `where`
+ * gets the condition as the compiler lowered it (`between` → `gte` + `lte`, a `date` preset →
+ * `gte` + `lt` with resolved `Date`s), typed from `kind` and `operators`.
+ *
+ * @example
+ * ```ts
+ * import { buildWhereSql, conditionField } from "@xtandard/lib/filters/knex";
+ *
+ * const spec = {
+ *   hasOpenReport: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }) => ({
+ *       sql: `${value ? "" : "NOT "}EXISTS (SELECT 1 FROM report r WHERE r.space_id = space.id AND r.open = ?)`,
+ *       bindings: [true],
+ *     }),
+ *   }),
+ * };
+ * buildWhereSql({
+ *   spec,
+ *   filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: false } }],
+ * });
+ * // → { sql: "NOT EXISTS (SELECT 1 FROM report r WHERE r.space_id = space.id AND r.open = ?)", bindings: [true] }
+ * ```
+ */
+export const conditionField = makeConditionField<Fragment, []>();
 
 // Server-owned identifiers only: `col` or `table.col` (quoted per part). Never
 // pass request data here. MySQL reads "x" as a string literal (unless ANSI_QUOTES),
@@ -282,12 +332,18 @@ function condSql(cond: CompiledCond, ident: string, dialect: SqlDialect): Fragme
 export function toFilterWhereSql(input: {
   where: CompiledWhere | null;
   columns: Record<string, string>;
+  /** Condition fields' `where`s (see `conditionField`); a field here wins over `columns`. */
+  conditions?: Record<string, (call: AnyConditionCall) => Fragment>;
   dialect?: SqlDialect;
 }): Fragment | null {
+  assertCompiledDepth(input.where, "toFilterWhereSql");
   const dialect = input.dialect ?? "postgres";
   const render = (node: CompiledWhere): Fragment | undefined => {
     switch (node.type) {
       case "cond": {
+        const condition = conditionFor(input.conditions, node.cond.field);
+        if (condition) return condition(conditionCall(node.cond));
+
         const ident = input.columns[node.cond.field];
 
         return ident === undefined ? undefined : condSql(node.cond, ident, dialect);
@@ -317,10 +373,12 @@ export function toFilterWhereSql(input: {
   return out ?? null;
 }
 
-const columnsOf = (spec: KnexFilterSpec): Record<string, string> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.column]));
-const kindsOf = (spec: KnexFilterSpec): Record<string, FieldKind> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.kind]));
+const columnsOf = (
+  spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(spec).flatMap(([f, s]) => ("column" in s ? [[f, s.column]] : [])),
+  );
 
 /**
  * Compile a flat, AND-combined list of column filters into a parameterized
@@ -346,19 +404,64 @@ const kindsOf = (spec: KnexFilterSpec): Record<string, FieldKind> =>
  * buildWhereSql({ spec, filters: [] }); // → null
  * ```
  */
-export function buildWhereSql(input: {
-  spec: KnexFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): Fragment | null {
-  const { where } = compileFilters({
-    spec: kindsOf(input.spec),
+export function buildWhereSql<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ fragment: Fragment | null }, M, L>;
+export function buildWhereSql<L extends FilterLimits | undefined>(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ fragment: Fragment | null }, "drop", L>;
+export function buildWhereSql(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): Fragment | null;
+export function buildWhereSql(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
+  const render = (where: CompiledWhere | null) =>
+    toFilterWhereSql({
+      where,
+      columns: columnsOf(input.spec),
+      conditions: conditionsOf<Fragment, []>(input.spec),
+      dialect: input.dialect,
+    });
 
-  return toFilterWhereSql({ where, columns: columnsOf(input.spec), dialect: input.dialect });
+  // The plain call keeps the 0.10 shape (the bare fragment); a strict one wraps it as `{ fragment }`.
+  if (!returnsResult(input) && input.unknown !== "report") {
+    if (run.limit) throw new FilterLimitError(run.limit);
+
+    return render(run.value);
+  }
+
+  return shapeOutcome(input, run, (where) => ({ fragment: render(where) }));
 }
 
 /** Minimal structural Knex query (no `knex` import). */
@@ -387,7 +490,7 @@ export type KnexFilterQuery = { whereRaw(sql: string, bindings?: unknown[]): unk
 export function applyFiltersToKnex<Q extends KnexFilterQuery>(
   query: Q,
   input: {
-    spec: KnexFilterSpec;
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
     filters: ColumnFilter[];
     resolveDate?: DateFilterResolver;
     dialect?: SqlDialect;
@@ -417,17 +520,62 @@ export function applyFiltersToKnex<Q extends KnexFilterQuery>(
  * // in an app: knex("tasks").whereRaw(fragment.sql, fragment.bindings)
  * ```
  */
-export function buildFilterNodeSql(input: {
-  spec: KnexFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): Fragment | null {
-  const { where } = compileFilterNode({
-    spec: kindsOf(input.spec),
+export function buildFilterNodeSql<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ fragment: Fragment | null }, M, L>;
+export function buildFilterNodeSql<L extends FilterLimits | undefined>(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ fragment: Fragment | null }, "drop", L>;
+export function buildFilterNodeSql(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): Fragment | null;
+export function buildFilterNodeSql(
+  input: {
+    spec: Record<string, KnexFieldSpec | KnexConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
+  const render = (where: CompiledWhere | null) =>
+    toFilterWhereSql({
+      where,
+      columns: columnsOf(input.spec),
+      conditions: conditionsOf<Fragment, []>(input.spec),
+      dialect: input.dialect,
+    });
 
-  return toFilterWhereSql({ where, columns: columnsOf(input.spec), dialect: input.dialect });
+  // The plain call keeps the 0.10 shape (the bare fragment); a strict one wraps it as `{ fragment }`.
+  if (!returnsResult(input) && input.unknown !== "report") {
+    if (run.limit) throw new FilterLimitError(run.limit);
+
+    return render(run.value);
+  }
+
+  return shapeOutcome(input, run, (where) => ({ fragment: render(where) }));
 }

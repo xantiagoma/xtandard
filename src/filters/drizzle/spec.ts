@@ -1,4 +1,6 @@
-import type { AnyColumn } from "drizzle-orm";
+import type { AnyColumn, SQL } from "drizzle-orm";
+
+import type { AnyConditionCall, ConditionCall, FieldKind, OperatorOf } from "../types.ts";
 
 /**
  * The per-resource filter ALLOW-LIST. Clients send public field names; the spec
@@ -175,3 +177,68 @@ export const arrayField = (input: { column: AnyColumn }): FieldSpec => ({
   kind: "array",
   column: input.column,
 });
+
+/** A condition field: its filter `kind`, the `operators` it allows and the `where` that builds
+ * its condition. Build it with {@link conditionField}. */
+export type ConditionFieldSpec = {
+  kind: FieldKind;
+  operators: readonly string[];
+  where: (call: AnyConditionCall) => SQL | undefined;
+};
+
+/**
+ * Allow-list a public field whose condition is **computed**, not read from a column: `where`
+ * receives the operator and the value and answers with the Drizzle condition, e.g. an
+ * `exists (…)` that PostgreSQL turns into a semi-join, a rule over several columns, or a
+ * condition that uses its own index. It works like any field: inside `not`/`and`/`or`, with
+ * `unknown: "refuse"` (an operator outside `operators` is `wrong_operator`, in every mode) and
+ * with `describeColumnFilter`.
+ *
+ * `where` gets the condition as the compiler lowered it: `between` arrives as `gte` and `lte`
+ * (two calls, ANDed), `notBetween` as `lt` / `gt` (ORed), a `date` preset as `gte` / `lt` with
+ * resolved `Date`s, `isNull` / `isNotNull` without a value. Its argument is typed from `kind`
+ * and `operators`. Return `undefined` to add no condition.
+ *
+ * @example A semi-join instead of `exists (…) = $1`
+ * ```ts
+ * import { eq, exists, not, sql } from "drizzle-orm";
+ * import { PgDialect, pgTable, QueryBuilder, text } from "drizzle-orm/pg-core";
+ * import { buildWhere, conditionField } from "@xtandard/lib/filters/drizzle";
+ *
+ * const space = pgTable("space", { id: text("id").primaryKey() });
+ * const form = pgTable("form", { spaceId: text("space_id") });
+ * // a subquery (db.select() or a standalone QueryBuilder), so `exists` adds its parentheses
+ * const secretForms = new QueryBuilder()
+ *   .select({ one: sql`1` })
+ *   .from(form)
+ *   .where(eq(form.spaceId, space.id));
+ *
+ * const spec = {
+ *   hasForms: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }) => (value ? exists(secretForms) : not(exists(secretForms))),
+ *   }),
+ * };
+ * const { where } = buildWhere({
+ *   spec,
+ *   filters: [{ field: "hasForms", filter: { kind: "boolean", operator: "eq", value: true } }],
+ * });
+ * new PgDialect().sqlToQuery(where!).sql;
+ * // → 'exists (select 1 from "form" where "form"."space_id" = "space"."id")'
+ * ```
+ */
+export function conditionField<
+  K extends FieldKind,
+  const O extends readonly OperatorOf<K>[],
+>(input: {
+  kind: K;
+  operators: O;
+  where: (call: ConditionCall<K, O[number]>) => SQL | undefined;
+}): ConditionFieldSpec {
+  return {
+    kind: input.kind,
+    operators: input.operators,
+    where: input.where as (call: AnyConditionCall) => SQL | undefined,
+  };
+}

@@ -1,6 +1,8 @@
 import { createKeysetSpec, type KeysetSortColumn, type KeysetWhere } from "../keyset.ts";
 import type { CursorDirection } from "../pagination.ts";
-import { compileFilterNode, compileFilters, type DateFilterResolver } from "./compile.ts";
+import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -397,6 +399,7 @@ export function toPostgrestParams(input: {
   where: CompiledWhere | null;
   columns: Record<string, string>;
 }): PostgrestParams {
+  assertCompiledDepth(input.where, "toPostgrestParams");
   const rendered = input.where ? prepare(input.where, input.columns, false) : undefined;
 
   return rendered ? toParams(rendered) : [];
@@ -427,18 +430,45 @@ const kindsOf = (spec: PostgrestFilterSpec): Record<string, FieldKind> =>
  * // in an app: await fetch(`${POSTGREST_URL}/tasks?${new URLSearchParams(params)}`)
  * ```
  */
-export function buildParams(input: {
-  spec: PostgrestFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { params: PostgrestParams } {
-  const { where } = compileFilters({
+export function buildParams<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: PostgrestFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ params: PostgrestParams }, M, L>;
+export function buildParams<L extends FilterLimits | undefined>(
+  input: {
+    spec: PostgrestFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ params: PostgrestParams }, "drop", L>;
+export function buildParams(
+  input: {
+    spec: PostgrestFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { params: PostgrestParams };
+export function buildParams(
+  input: {
+    spec: PostgrestFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return { params: toPostgrestParams({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    params: toPostgrestParams({ where, columns: columnsOf(input.spec) }),
+  }));
 }
 
 /**
@@ -458,18 +488,48 @@ export function buildParams(input: {
  * // params → [["or", '(name.eq."Rent, May",amount.not.lt.0)']]
  * ```
  */
-export function buildFilterNode(input: {
-  spec: PostgrestFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { params: PostgrestParams } {
-  const { where } = compileFilterNode({
+export function buildFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: PostgrestFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ params: PostgrestParams }, M, L>;
+export function buildFilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: PostgrestFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ params: PostgrestParams }, "drop", L>;
+export function buildFilterNode(
+  input: {
+    spec: PostgrestFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { params: PostgrestParams };
+export function buildFilterNode(
+  input: {
+    spec: PostgrestFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return { params: toPostgrestParams({ where, columns: columnsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    params: toPostgrestParams({ where, columns: columnsOf(input.spec) }),
+  }));
 }
 
 /** Minimal structural postgrest-js / supabase-js filter builder (no `@supabase/*` import). */

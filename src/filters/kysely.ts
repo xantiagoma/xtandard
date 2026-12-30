@@ -1,12 +1,28 @@
-import { sql, type RawBuilder, type SqlBool } from "kysely";
+import { sql, type Expression, type RawBuilder, type SqlBool } from "kysely";
 
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
   type SqlDialect,
   sqlTextOp,
 } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type {
+  AnyConditionCall,
+  FilterLimits,
+  FilterOutcome,
+  StrictnessOptions,
+  UnknownMode,
+} from "./types.ts";
+import {
+  compileSpecOf,
+  conditionCall,
+  conditionFor,
+  conditionsOf,
+  makeConditionField,
+  type ConditionFieldOf,
+} from "./condition.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -146,6 +162,39 @@ export const booleanField = field("boolean");
  */
 export const arrayField = field("array");
 
+/** A condition field (see {@link conditionField}): kind, allowed operators and its `where`. */
+export type KyselyConditionFieldSpec = ConditionFieldOf<Expression<SqlBool>, []>;
+
+/**
+ * Allow-list a public field whose condition is **computed**, not a column: `where` receives the
+ * operator and the value and answers with a Kysely boolean expression (an `exists (…)` the
+ * planner turns into a semi-join, a rule over several columns, …). It works like any field: inside `not`/`and`/`or`, with `unknown` (an operator
+ * outside `operators` is `wrong_operator`, in every mode) and with `describeColumnFilter`. `where`
+ * gets the condition as the compiler lowered it (`between` → `gte` + `lte`, a `date` preset →
+ * `gte` + `lt` with resolved `Date`s), typed from `kind` and `operators`.
+ *
+ * @example
+ * ```ts
+ * import { sql, type SqlBool } from "kysely";
+ * import { buildWhere, conditionField } from "@xtandard/lib/filters/kysely";
+ *
+ * const openReport = sql<SqlBool>`exists (select 1 from report r where r.space_id = space.id and r.open)`;
+ * const spec = {
+ *   hasOpenReport: conditionField({
+ *     kind: "boolean",
+ *     operators: ["eq"],
+ *     where: ({ value }) => (value ? openReport : sql<SqlBool>`not ${openReport}`),
+ *   }),
+ * };
+ * const { where } = buildWhere({
+ *   spec,
+ *   filters: [{ field: "hasOpenReport", filter: { kind: "boolean", operator: "eq", value: true } }],
+ * });
+ * // db.selectFrom("space").selectAll().where(where!) → … where exists (select 1 from report r …)
+ * ```
+ */
+export const conditionField = makeConditionField<Expression<SqlBool>, []>();
+
 const ref = (col: KyselyTarget): RawBuilder<unknown> =>
   typeof col === "string" ? sql.ref(col) : col;
 
@@ -276,12 +325,18 @@ function condSql(
 export function toKyselyWhere(input: {
   where: CompiledWhere | null;
   columns: Record<string, KyselyTarget>;
+  /** Condition fields' `where`s (see `conditionField`); a field here wins over `columns`. */
+  conditions?: Record<string, (call: AnyConditionCall) => Expression<SqlBool>>;
   dialect?: SqlDialect;
 }): RawBuilder<SqlBool> | undefined {
+  assertCompiledDepth(input.where, "toKyselyWhere");
   const dialect = input.dialect ?? "postgres";
   const render = (node: CompiledWhere): RawBuilder<SqlBool> | undefined => {
     switch (node.type) {
       case "cond": {
+        const condition = conditionFor(input.conditions, node.cond.field);
+        if (condition) return sql<SqlBool>`${condition(conditionCall(node.cond))}`;
+
         const col = input.columns[node.cond.field];
 
         return col === undefined ? undefined : condSql(node.cond, ref(col), dialect);
@@ -306,10 +361,12 @@ export function toKyselyWhere(input: {
   return input.where ? render(input.where) : undefined;
 }
 
-const columnsOf = (spec: KyselyFilterSpec): Record<string, KyselyTarget> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.column]));
-const kindsOf = (spec: KyselyFilterSpec): Record<string, FieldKind> =>
-  Object.fromEntries(Object.entries(spec).map(([f, s]) => [f, s.kind]));
+const columnsOf = (
+  spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>,
+): Record<string, KyselyTarget> =>
+  Object.fromEntries(
+    Object.entries(spec).flatMap(([f, s]) => ("column" in s ? [[f, s.column]] : [])),
+  );
 
 /**
  * Compile a flat, AND-combined list of column filters into a Kysely boolean expression for
@@ -334,21 +391,54 @@ const kindsOf = (spec: KyselyFilterSpec): Record<string, FieldKind> =>
  * // parameters → ["Re%", 100]
  * ```
  */
-export function buildWhere(input: {
-  spec: KyselyFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): { where: RawBuilder<SqlBool> | undefined } {
-  const { where } = compileFilters({
-    spec: kindsOf(input.spec),
+export function buildWhere<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, M, L>;
+export function buildWhere<L extends FilterLimits | undefined>(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, "drop", L>;
+export function buildWhere(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: RawBuilder<SqlBool> | undefined };
+export function buildWhere(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return {
-    where: toKyselyWhere({ where, columns: columnsOf(input.spec), dialect: input.dialect }),
-  };
+  return shapeOutcome(input, run, (where) => ({
+    where: toKyselyWhere({
+      where,
+      columns: columnsOf(input.spec),
+      conditions: conditionsOf<Expression<SqlBool>, []>(input.spec),
+      dialect: input.dialect,
+    }),
+  }));
 }
 
 /**
@@ -368,21 +458,57 @@ export function buildWhere(input: {
  * // sql → '("name" = $1 or not ("amount" < $2))', parameters → ["Rent", 0]
  * ```
  */
-export function buildFilterNode(input: {
-  spec: KyselyFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): { where: RawBuilder<SqlBool> | undefined } {
-  const { where } = compileFilterNode({
-    spec: kindsOf(input.spec),
+export function buildFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, M, L>;
+export function buildFilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: RawBuilder<SqlBool> | undefined }, "drop", L>;
+export function buildFilterNode(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: RawBuilder<SqlBool> | undefined };
+export function buildFilterNode(
+  input: {
+    spec: Record<string, KyselyFieldSpec | KyselyConditionFieldSpec>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
+    ...compileSpecOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return {
-    where: toKyselyWhere({ where, columns: columnsOf(input.spec), dialect: input.dialect }),
-  };
+  return shapeOutcome(input, run, (where) => ({
+    where: toKyselyWhere({
+      where,
+      columns: columnsOf(input.spec),
+      conditions: conditionsOf<Expression<SqlBool>, []>(input.spec),
+      dialect: input.dialect,
+    }),
+  }));
 }
 
 /**

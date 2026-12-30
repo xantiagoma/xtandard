@@ -24,6 +24,7 @@
 import { Schema } from "effect";
 
 import type { FilterNode } from "./types.ts";
+import { FILTER_DEPTH_MESSAGE, isWithinFilterDepth } from "./strict.ts";
 import { DATE_UNITS, isIanaTimeZone, isPlainDateTimeString } from "./refine.ts";
 import {
   ARRAY_COL_OPERATORS,
@@ -354,9 +355,21 @@ export const SortItemSchema = struct({ field: Schema.String, dir: Schema.Literal
  */
 export const SortSchema = arr(SortItemSchema);
 
+const FilterNodeTree: Schema.Schema<FilterNode> = Schema.Union(
+  struct({ type: Schema.Literal("column"), field: Schema.String, filter: FieldFilterSchema }),
+  struct({ type: Schema.Literal("and"), nodes: arr(Schema.suspend(() => FilterNodeTree)) }),
+  struct({ type: Schema.Literal("or"), nodes: arr(Schema.suspend(() => FilterNodeTree)) }),
+  struct({ type: Schema.Literal("not"), node: Schema.suspend(() => FilterNodeTree) }),
+);
+
+// Measured iteratively first: past MAX_FILTER_DEPTH the recursive tree never runs. The
+// depth check sits on the encoded side, which is the same `FilterNode` shape; the cast only
+// restates that `Encoded` (compose types it `unknown`).
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), annotated for recursion
  * via `Schema.suspend`.
+ * A tree nested deeper than `MAX_FILTER_DEPTH` (100) levels fails validation
+ * before the recursive part runs, so a hostile body can't overflow the stack.
  *
  * @example
  * ```ts
@@ -379,9 +392,7 @@ export const SortSchema = arr(SortItemSchema);
  * // → false (unknown connective)
  * ```
  */
-export const FilterNodeSchema: Schema.Schema<FilterNode> = Schema.Union(
-  struct({ type: Schema.Literal("column"), field: Schema.String, filter: FieldFilterSchema }),
-  struct({ type: Schema.Literal("and"), nodes: arr(Schema.suspend(() => FilterNodeSchema)) }),
-  struct({ type: Schema.Literal("or"), nodes: arr(Schema.suspend(() => FilterNodeSchema)) }),
-  struct({ type: Schema.Literal("not"), node: Schema.suspend(() => FilterNodeSchema) }),
-);
+export const FilterNodeSchema: Schema.Schema<FilterNode> = Schema.compose(
+  Schema.Unknown.pipe(Schema.filter((x) => isWithinFilterDepth(x) || FILTER_DEPTH_MESSAGE)),
+  FilterNodeTree,
+) as unknown as Schema.Schema<FilterNode>;
