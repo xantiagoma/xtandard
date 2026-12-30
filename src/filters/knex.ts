@@ -1,10 +1,12 @@
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
   type SqlDialect,
   sqlTextOp,
 } from "./compile.ts";
+import { assertCompiledDepth, FilterLimitError, returnsResult, shapeOutcome } from "./strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import type { ColumnFilter, CompiledCond, CompiledWhere, FieldKind, FilterNode } from "./types.ts";
 
 export type { SqlDialect } from "./compile.ts";
@@ -284,6 +286,7 @@ export function toFilterWhereSql(input: {
   columns: Record<string, string>;
   dialect?: SqlDialect;
 }): Fragment | null {
+  assertCompiledDepth(input.where, "toFilterWhereSql");
   const dialect = input.dialect ?? "postgres";
   const render = (node: CompiledWhere): Fragment | undefined => {
     switch (node.type) {
@@ -346,19 +349,59 @@ const kindsOf = (spec: KnexFilterSpec): Record<string, FieldKind> =>
  * buildWhereSql({ spec, filters: [] }); // → null
  * ```
  */
-export function buildWhereSql(input: {
-  spec: KnexFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): Fragment | null {
-  const { where } = compileFilters({
+export function buildWhereSql<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: KnexFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ fragment: Fragment | null }, M, L>;
+export function buildWhereSql<L extends FilterLimits | undefined>(
+  input: {
+    spec: KnexFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ fragment: Fragment | null }, "drop", L>;
+export function buildWhereSql(
+  input: {
+    spec: KnexFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): Fragment | null;
+export function buildWhereSql(
+  input: {
+    spec: KnexFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
+  const render = (where: CompiledWhere | null) =>
+    toFilterWhereSql({ where, columns: columnsOf(input.spec), dialect: input.dialect });
 
-  return toFilterWhereSql({ where, columns: columnsOf(input.spec), dialect: input.dialect });
+  // The plain call keeps the 0.10 shape (the bare fragment); a strict one wraps it as `{ fragment }`.
+  if (!returnsResult(input) && input.unknown !== "report") {
+    if (run.limit) throw new FilterLimitError(run.limit);
+
+    return render(run.value);
+  }
+
+  return shapeOutcome(input, run, (where) => ({ fragment: render(where) }));
 }
 
 /** Minimal structural Knex query (no `knex` import). */
@@ -417,17 +460,57 @@ export function applyFiltersToKnex<Q extends KnexFilterQuery>(
  * // in an app: knex("tasks").whereRaw(fragment.sql, fragment.bindings)
  * ```
  */
-export function buildFilterNodeSql(input: {
-  spec: KnexFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): Fragment | null {
-  const { where } = compileFilterNode({
+export function buildFilterNodeSql<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: KnexFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ fragment: Fragment | null }, M, L>;
+export function buildFilterNodeSql<L extends FilterLimits | undefined>(
+  input: {
+    spec: KnexFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ fragment: Fragment | null }, "drop", L>;
+export function buildFilterNodeSql(
+  input: {
+    spec: KnexFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): Fragment | null;
+export function buildFilterNodeSql(
+  input: {
+    spec: KnexFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
+  const render = (where: CompiledWhere | null) =>
+    toFilterWhereSql({ where, columns: columnsOf(input.spec), dialect: input.dialect });
 
-  return toFilterWhereSql({ where, columns: columnsOf(input.spec), dialect: input.dialect });
+  // The plain call keeps the 0.10 shape (the bare fragment); a strict one wraps it as `{ fragment }`.
+  if (!returnsResult(input) && input.unknown !== "report") {
+    if (run.limit) throw new FilterLimitError(run.limit);
+
+    return render(run.value);
+  }
+
+  return shapeOutcome(input, run, (where) => ({ fragment: render(where) }));
 }

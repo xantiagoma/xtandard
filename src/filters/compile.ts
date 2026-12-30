@@ -24,15 +24,30 @@
  * ```
  */
 
+import {
+  checkListLimits,
+  checkTreeLimits,
+  fullCheck,
+  isRecord,
+  leafProblem,
+  modelChildren,
+  ruleOf,
+  shapeOutcome,
+  type StrictRun,
+} from "./strict.ts";
 import type {
   ColumnFilter,
   CompiledCond,
   CompiledWhere,
   DatePreset,
   FieldFilter,
-  FieldKind,
   FieldKindSpec,
+  FilterLimits,
   FilterNode,
+  FilterOutcome,
+  FilterPath,
+  FilterProblem,
+  UnknownMode,
 } from "./types.ts";
 
 /** Resolve a `date`-preset filter to half-open `[start, end)` instant bounds. */
@@ -195,8 +210,75 @@ function fieldWhere(input: {
   }
 }
 
-function kindOf(spec: FieldKindSpec, field: string): FieldKind | undefined {
-  return spec[field];
+/** Lower one allow-listed leaf, or record why it can't be used (and drop it). */
+function leafWhere(
+  ctx: CompileCtx,
+  field: unknown,
+  filter: unknown,
+  path: FilterPath,
+): CompiledWhere | null {
+  const problem = leafProblem(ruleOf(ctx.spec, ctx.operators, field), filter, ctx.full);
+  if (problem) {
+    ctx.problems.push({ path, field: typeof field === "string" ? field : "", problem });
+
+    return null;
+  }
+
+  return fieldWhere({
+    field: field as string,
+    filter: filter as FieldFilter,
+    resolveDate: ctx.resolveDate,
+  });
+}
+
+type CompileCtx = {
+  spec: FieldKindSpec;
+  operators: Record<string, readonly string[]> | undefined;
+  resolveDate: DateFilterResolver | undefined;
+  full: boolean;
+  problems: FilterProblem[];
+};
+
+function contextOf(input: CompileInput): CompileCtx {
+  return {
+    spec: input.spec,
+    operators: input.operators,
+    resolveDate: input.resolveDate,
+    full: fullCheck(input.unknown),
+    problems: [],
+  };
+}
+
+/** The options `compileFilters` / `compileFilterNode` share. */
+export type CompileInput = {
+  spec: FieldKindSpec;
+  /** Per-field operator allow-lists (condition fields); a field not listed accepts its kind's. */
+  operators?: Record<string, readonly string[]>;
+  resolveDate?: DateFilterResolver;
+  unknown?: UnknownMode;
+  limits?: FilterLimits;
+};
+
+/** @internal The strict compile of a flat list, unshaped (adapters shape it per mode). */
+export function runCompileFilters(
+  input: CompileInput & { filters: readonly unknown[] },
+): StrictRun<CompiledWhere | null> {
+  const limit = checkListLimits(input.filters, ["filters"], input.limits);
+  if (limit) return { value: null, problems: [], limit };
+
+  const ctx = contextOf(input);
+  const nodes: CompiledWhere[] = [];
+  input.filters.forEach((item, i) => {
+    const path: FilterPath = ["filters", i];
+    if (!isRecord(item)) {
+      ctx.problems.push({ path, field: "", problem: "wrong_value" });
+      return;
+    }
+    const where = leafWhere(ctx, item.field, item.filter, path);
+    if (where) nodes.push(where);
+  });
+
+  return { value: allOf(nodes), problems: ctx.problems, limit: null };
 }
 
 /**
@@ -204,6 +286,14 @@ function kindOf(spec: FieldKindSpec, field: string): FieldKind | undefined {
  * (or `null` when nothing is allow-listed). `spec` is the per-field kind
  * allow-list — a field not in `spec`, or whose filter kind doesn't match, is
  * dropped. A `date` preset needs `resolveDate` (it throws without one).
+ *
+ * `unknown` chooses what happens to a condition that can't be used (see
+ * {@link UnknownMode}): `"drop"` (default) as above; `"report"` also returns the
+ * {@link FilterProblem}s in `dropped`; `"refuse"` returns an error `Result` listing
+ * them. `"report"`/`"refuse"` also check the operator and the arguments
+ * (`wrong_operator`, `wrong_value`). `limits` caps the size (see {@link FilterLimits})
+ * and makes the call return a `Result`. The return type follows the options
+ * ({@link FilterOutcome}).
  *
  * @example
  * ```ts
@@ -226,6 +316,17 @@ function kindOf(spec: FieldKindSpec, field: string): FieldKind | undefined {
  * // ] }
  * ```
  *
+ * @example Refuse what can't be used (the safe mode for user input)
+ * ```ts
+ * const [ok, problems] = compileFilters({
+ *   spec: { state: "text" },
+ *   filters: [{ field: "sate", filter: { kind: "text", operator: "eq", value: "public" } }],
+ *   unknown: "refuse",
+ * });
+ * // ok → null
+ * // problems → [{ path: ["filters", 0], field: "sate", problem: "unknown_field" }]
+ * ```
+ *
  * @example A date preset, resolved by an injected resolver
  * ```ts
  * const { where } = compileFilters({
@@ -241,61 +342,78 @@ function kindOf(spec: FieldKindSpec, field: string): FieldKind | undefined {
  * // ] }
  * ```
  */
-export function compileFilters(input: {
-  spec: FieldKindSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { where: CompiledWhere | null } {
-  const nodes: CompiledWhere[] = [];
-
-  for (const { field, filter } of input.filters) {
-    if (kindOf(input.spec, field) !== filter.kind) continue; // not allow-listed / kind mismatch
-
-    const where = fieldWhere({ field, filter, resolveDate: input.resolveDate });
-    if (where) nodes.push(where);
-  }
-
-  return { where: allOf(nodes) };
+export function compileFilters<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: CompileInput & { filters: ColumnFilter[]; unknown: M; limits?: L },
+): FilterOutcome<{ where: CompiledWhere | null }, M, L>;
+export function compileFilters<L extends FilterLimits | undefined>(
+  input: CompileInput & { filters: ColumnFilter[]; unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: CompiledWhere | null }, "drop", L>;
+export function compileFilters(
+  input: CompileInput & { filters: ColumnFilter[]; unknown?: "drop"; limits?: undefined },
+): { where: CompiledWhere | null };
+export function compileFilters(input: CompileInput & { filters: ColumnFilter[] }): unknown {
+  return shapeOutcome(input, runCompileFilters(input), (where) => ({ where }));
 }
 
-function nodeToWhere(
-  spec: FieldKindSpec,
-  node: FilterNode,
-  resolveDate: DateFilterResolver | undefined,
-): CompiledWhere | null {
+function nodeToWhere(ctx: CompileCtx, node: unknown, path: FilterPath): CompiledWhere | null {
+  if (!isRecord(node)) {
+    ctx.problems.push({ path, field: "", problem: "wrong_value" });
+    return null;
+  }
+
   switch (node.type) {
-    case "column": {
-      if (kindOf(spec, node.field) !== node.filter.kind) return null;
-
-      return fieldWhere({ field: node.field, filter: node.filter, resolveDate });
-    }
-    case "and": {
-      const nodes = node.nodes
-        .map((n) => nodeToWhere(spec, n, resolveDate))
-        .filter((w): w is CompiledWhere => w !== null);
-
-      return nodes.length > 0 ? { type: "and", nodes } : null;
-    }
+    case "column":
+      return leafWhere(ctx, node.field, node.filter, path);
+    case "and":
     case "or": {
+      if (!Array.isArray(node.nodes)) {
+        ctx.problems.push({ path, field: "", problem: "wrong_value" });
+        return null;
+      }
       const nodes = node.nodes
-        .map((n) => nodeToWhere(spec, n, resolveDate))
+        .map((n, i) => nodeToWhere(ctx, n, [...path, "nodes", i]))
         .filter((w): w is CompiledWhere => w !== null);
 
-      return nodes.length > 0 ? { type: "or", nodes } : null;
+      return nodes.length > 0 ? { type: node.type, nodes } : null;
     }
     case "not": {
-      const inner = nodeToWhere(spec, node.node, resolveDate);
+      const inner = nodeToWhere(ctx, node.node, [...path, "node"]);
 
       return inner ? { type: "not", node: inner } : null;
     }
+    default:
+      ctx.problems.push({ path, field: "", problem: "wrong_value" });
+      return null;
   }
+}
+
+/** @internal The strict compile of a tree, unshaped (adapters shape it per mode). The limits
+ * are checked iteratively first; the recursive lowering only runs on a tree within them. */
+export function runCompileFilterNode(
+  input: CompileInput & { node: unknown },
+): StrictRun<CompiledWhere | null> {
+  const limit = checkTreeLimits(input.node, ["node"], input.limits, modelChildren);
+  if (limit) return { value: null, problems: [], limit };
+
+  const ctx = contextOf(input);
+  const value = nodeToWhere(ctx, input.node, ["node"]);
+
+  return { value, problems: ctx.problems, limit: null };
 }
 
 /**
  * Compile a recursive and/or/not tree into a {@link CompiledWhere} (or `null`).
  * Non-allow-listed leaves are dropped the same way as in
  * {@link compileFilters}; a group left with no children is dropped too, and a
- * `not` around nothing disappears.
+ * `not` around nothing disappears. `unknown` and `limits` work as in
+ * {@link compileFilters}; problem paths start at `["node"]`
+ * (`["node", "nodes", 1, "node"]`). The tree is measured iteratively before
+ * anything recursive runs: past `limits` (or {@link MAX_FILTER_DEPTH}, always
+ * applied) the call refuses, or throws a {@link FilterLimitError} when it has no
+ * error channel (default mode, no `limits`).
  *
  * @example
  * ```ts
@@ -319,11 +437,29 @@ function nodeToWhere(
  * //   ] },
  * // ] }
  * ```
+ *
+ * @example Limits, checked before compiling
+ * ```ts
+ * const [ok, problems] = compileFilterNode({
+ *   spec: { status: "enum" },
+ *   node: { type: "not", node: { type: "not", node: { type: "column", field: "status", filter: { kind: "enum", operator: "isNull" } } } },
+ *   limits: { depth: 2 },
+ * });
+ * // problems → [{ path: ["node", "node", "node"], problem: "too_deep", limit: 2 }]
+ * ```
  */
-export function compileFilterNode(input: {
-  spec: FieldKindSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { where: CompiledWhere | null } {
-  return { where: nodeToWhere(input.spec, input.node, input.resolveDate) };
+export function compileFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: CompileInput & { node: FilterNode; unknown: M; limits?: L },
+): FilterOutcome<{ where: CompiledWhere | null }, M, L>;
+export function compileFilterNode<L extends FilterLimits | undefined>(
+  input: CompileInput & { node: FilterNode; unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: CompiledWhere | null }, "drop", L>;
+export function compileFilterNode(
+  input: CompileInput & { node: FilterNode; unknown?: "drop"; limits?: undefined },
+): { where: CompiledWhere | null };
+export function compileFilterNode(input: CompileInput & { node: FilterNode }): unknown {
+  return shapeOutcome(input, runCompileFilterNode(input), (where) => ({ where }));
 }

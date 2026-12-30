@@ -15,6 +15,7 @@ import type {
   NumberOperator,
   TextOperator,
 } from "./operators.ts";
+import type { Result } from "../try-catch.ts";
 
 export type FieldKind = "text" | "number" | "enum" | "boolean" | "date" | "array";
 
@@ -156,3 +157,84 @@ export type CompiledWhere =
   | { type: "and"; nodes: CompiledWhere[] }
   | { type: "or"; nodes: CompiledWhere[] }
   | { type: "not"; node: CompiledWhere };
+
+// ── strictness + limits (what `unknown: "report" | "refuse"` and `limits` return) ──
+
+/**
+ * What a compiler does with a condition it cannot use: `"drop"` (the default, the 0.10
+ * behaviour) leaves it out without a word; `"report"` leaves it out and lists it in
+ * `dropped`; `"refuse"` turns the whole call into an error {@link Result} listing every
+ * problem. For filters a user can send, `"refuse"` is the safe choice: a typo can never widen
+ * a query to every row.
+ */
+export type UnknownMode = "drop" | "report" | "refuse";
+
+/** Why a condition was not used. */
+export type FilterProblemKind = "unknown_field" | "wrong_kind" | "wrong_operator" | "wrong_value";
+
+/** A path into the input (`["filters", 0]`, `["node", "nodes", 1, "node"]`). */
+export type FilterPath = (string | number)[];
+
+/** A condition left out by `unknown: "report"` (in `dropped`) or refused by `"refuse"`. */
+export type FilterProblem = {
+  /** Where the condition is in the input. */
+  path: FilterPath;
+  /** The field it names (`""` when the node has no usable field, such as a malformed group). */
+  field: string;
+  problem: FilterProblemKind;
+};
+
+/** A {@link FilterLimits} limit the input goes past. */
+export type FilterLimitProblem = {
+  /** Where the limit was crossed: the first node too deep, or the condition that went past a count. */
+  path: FilterPath;
+  problem: "too_deep" | "too_many_conditions" | "too_many_values";
+  /** The limit that applied. */
+  limit: number;
+};
+
+/** Anything a strict compile can refuse: a {@link FilterProblem} or a {@link FilterLimitProblem}. */
+export type FilterIssue = FilterProblem | FilterLimitProblem;
+
+/**
+ * Size limits checked before anything recursive runs (iteratively, so a hostile input cannot
+ * blow the stack while being checked). `depth`: nesting levels, a lone condition is 1 and each
+ * `and`/`or`/`not` around it adds 1; `conditions`: column conditions in total; `values`: list
+ * elements (`values: [...]`) in total. `depth` is also capped by `MAX_FILTER_DEPTH` (100).
+ */
+export type FilterLimits = { depth?: number; conditions?: number; values?: number };
+
+/** Re-exported from the core: `[value, null]` on success, `[null, error]` on failure. */
+export type { Result } from "../try-catch.ts";
+
+/**
+ * The return type of a compile call, following its options. `T` is the plain result
+ * (`{ where }`, `{ filter }`, `{ sort }`, …):
+ *
+ * - default (`unknown` omitted or `"drop"`, no `limits`) → `T`, as in 0.10;
+ * - `unknown: "report"` → `T & { dropped }`;
+ * - `unknown: "refuse"` → `Result<T, FilterIssue[]>`;
+ * - `limits` given → a `Result` too (of `T`, or of `T & { dropped }` with `"report"`).
+ */
+export type FilterOutcome<
+  T,
+  M extends UnknownMode = "drop",
+  L extends FilterLimits | undefined = undefined,
+> = M extends "refuse"
+  ? Result<T, FilterIssue[]>
+  : L extends FilterLimits
+    ? Result<M extends "report" ? T & { dropped: FilterProblem[] } : T, FilterIssue[]>
+    : M extends "report"
+      ? T & { dropped: FilterProblem[] }
+      : T;
+
+/** The strictness options every compile and build call accepts. */
+export type StrictnessOptions<
+  M extends UnknownMode = UnknownMode,
+  L extends FilterLimits | undefined = FilterLimits | undefined,
+> = {
+  /** What to do with a condition that cannot be used. Default `"drop"`. */
+  unknown?: M;
+  /** Size limits; giving them makes the call return a `Result`. */
+  limits?: L;
+};

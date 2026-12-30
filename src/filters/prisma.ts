@@ -1,4 +1,6 @@
-import { compileFilterNode, compileFilters, type DateFilterResolver } from "./compile.ts";
+import { runCompileFilterNode, runCompileFilters, type DateFilterResolver } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import type { ColumnFilter, CompiledCond, CompiledWhere, FieldKind, FilterNode } from "./types.ts";
 
 /** One allow-listed field: its filter kind plus the Prisma model field name it reads. */
@@ -245,6 +247,7 @@ export function toPrismaWhere(input: {
   where: CompiledWhere | null;
   fields: Record<string, string>;
 }): PrismaWhere | undefined {
+  assertCompiledDepth(input.where, "toPrismaWhere");
   const render = (node: CompiledWhere): PrismaWhere | undefined => {
     switch (node.type) {
       case "cond": {
@@ -294,18 +297,45 @@ const kindsOf = (spec: PrismaFilterSpec): Record<string, FieldKind> =>
  * // in an app: await prisma.task.findMany({ where });
  * ```
  */
-export function buildWhere(input: {
-  spec: PrismaFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-}): { where: PrismaWhere | undefined } {
-  const { where } = compileFilters({
+export function buildWhere<M extends UnknownMode, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: PrismaFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, M, L>;
+export function buildWhere<L extends FilterLimits | undefined>(
+  input: {
+    spec: PrismaFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, "drop", L>;
+export function buildWhere(
+  input: {
+    spec: PrismaFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: PrismaWhere | undefined };
+export function buildWhere(
+  input: {
+    spec: PrismaFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toPrismaWhere({ where, fields: fieldsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toPrismaWhere({ where, fields: fieldsOf(input.spec) }),
+  }));
 }
 
 /**
@@ -324,16 +354,46 @@ export function buildWhere(input: {
  * // where → { OR: [{ name: { equals: "Rent" } }, { NOT: { amount: { lt: 0 } } }] }
  * ```
  */
-export function buildFilterNode(input: {
-  spec: PrismaFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-}): { where: PrismaWhere | undefined } {
-  const { where } = compileFilterNode({
+export function buildFilterNode<
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: PrismaFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, M, L>;
+export function buildFilterNode<L extends FilterLimits | undefined>(
+  input: {
+    spec: PrismaFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: PrismaWhere | undefined }, "drop", L>;
+export function buildFilterNode(
+  input: {
+    spec: PrismaFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: PrismaWhere | undefined };
+export function buildFilterNode(
+  input: {
+    spec: PrismaFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return { where: toPrismaWhere({ where, fields: fieldsOf(input.spec) }) };
+  return shapeOutcome(input, run, (where) => ({
+    where: toPrismaWhere({ where, fields: fieldsOf(input.spec) }),
+  }));
 }

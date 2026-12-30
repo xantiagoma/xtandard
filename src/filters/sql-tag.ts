@@ -1,10 +1,12 @@
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
   type SqlDialect,
   sqlTextOp,
 } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -297,6 +299,7 @@ export function toSqlTagWhere<S extends SqlTag>(input: {
   columns: Record<string, SqlTagTarget>;
   dialect?: SqlDialect;
 }): SqlTagFragment<S> | undefined {
+  assertCompiledDepth(input.where, "toSqlTagWhere");
   const { sql } = input;
   const dialect = input.dialect ?? "postgres";
   const render = (node: CompiledWhere): unknown => {
@@ -356,27 +359,62 @@ const kindsOf = (spec: SqlTagFilterSpec): Record<string, FieldKind> =>
  * // parameters ["Re%", 100]
  * ```
  */
-export function buildWhere<S extends SqlTag>(input: {
-  sql: S;
-  spec: SqlTagFilterSpec;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): { where: SqlTagFragment<S> | undefined } {
-  const { where } = compileFilters({
+export function buildWhere<
+  S extends SqlTag,
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, M, L>;
+export function buildWhere<S extends SqlTag, L extends FilterLimits | undefined>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, "drop", L>;
+export function buildWhere<S extends SqlTag>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: SqlTagFragment<S> | undefined };
+export function buildWhere<S extends SqlTag>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return {
+  return shapeOutcome(input, run, (where) => ({
     where: toSqlTagWhere({
       sql: input.sql,
       where,
       columns: columnsOf(input.spec),
       dialect: input.dialect,
     }),
-  };
+  }));
 }
 
 /**
@@ -396,27 +434,62 @@ export function buildWhere<S extends SqlTag>(input: {
  * // where ("name" = $1 OR NOT ("amount" < $2)), parameters ["Rent", 0]
  * ```
  */
-export function buildFilterNode<S extends SqlTag>(input: {
-  sql: S;
-  spec: SqlTagFilterSpec;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-  dialect?: SqlDialect;
-}): { where: SqlTagFragment<S> | undefined } {
-  const { where } = compileFilterNode({
+export function buildFilterNode<
+  S extends SqlTag,
+  M extends UnknownMode,
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, M, L>;
+export function buildFilterNode<S extends SqlTag, L extends FilterLimits | undefined>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ where: SqlTagFragment<S> | undefined }, "drop", L>;
+export function buildFilterNode<S extends SqlTag>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { where: SqlTagFragment<S> | undefined };
+export function buildFilterNode<S extends SqlTag>(
+  input: {
+    sql: S;
+    spec: SqlTagFilterSpec;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: SqlDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return {
+  return shapeOutcome(input, run, (where) => ({
     where: toSqlTagWhere({
       sql: input.sql,
       where,
       columns: columnsOf(input.spec),
       dialect: input.dialect,
     }),
-  };
+  }));
 }
 
 /**

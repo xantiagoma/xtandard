@@ -3,11 +3,13 @@ import type { CursorDirection, KeysetSortColumn, PaginatorSync } from "../entry-
 
 import { createKeysetSpec, createPaginator } from "../entry-pagination.ts";
 import {
-  compileFilterNode,
-  compileFilters,
+  runCompileFilterNode,
+  runCompileFilters,
   type DateFilterResolver,
   sqlTextOp,
 } from "./compile.ts";
+import { assertCompiledDepth, shapeOutcome } from "./strict.ts";
+import type { FilterLimits, FilterOutcome, StrictnessOptions, UnknownMode } from "./types.ts";
 import type {
   ColumnFilter,
   CompiledCond,
@@ -489,6 +491,7 @@ export function toFilterPredicate<Row = any>(input: {
   paths: Record<string, MemoryAccessor<Row>>;
   dialect?: MemoryDialect;
 }): FilterPredicate<Row> {
+  assertCompiledDepth(input.where, "toFilterPredicate");
   const dialect = input.dialect ?? "postgres";
   const render = (node: CompiledWhere): Eval<Row> | undefined => {
     switch (node.type) {
@@ -574,21 +577,53 @@ const kindsOf = <Row>(spec: MemoryFilterSpec<Row>): Record<string, FieldKind> =>
  * tasks.filter(predicate).map((t) => t.name); // → ["Rent"]
  * ```
  */
-export function buildFilterPredicate<Row = any>(input: {
-  spec: MemoryFilterSpec<Row>;
-  filters: ColumnFilter[];
-  resolveDate?: DateFilterResolver;
-  dialect?: MemoryDialect;
-}): { predicate: FilterPredicate<Row> } {
-  const { where } = compileFilters({
+export function buildFilterPredicate<
+  Row = any,
+  M extends UnknownMode = "drop",
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, M, L>;
+export function buildFilterPredicate<Row = any, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, "drop", L>;
+export function buildFilterPredicate<Row = any>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { predicate: FilterPredicate<Row> };
+export function buildFilterPredicate<Row = any>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    filters: ColumnFilter[];
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilters({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     filters: input.filters,
     resolveDate: input.resolveDate,
   });
 
-  return {
+  return shapeOutcome(input, run, (where) => ({
     predicate: toFilterPredicate({ where, paths: pathsOf(input.spec), dialect: input.dialect }),
-  };
+  }));
 }
 
 /**
@@ -609,21 +644,53 @@ export function buildFilterPredicate<Row = any>(input: {
  * predicate({ name: "Fee", amount: null }); // → false (both branches are FALSE or UNKNOWN)
  * ```
  */
-export function buildFilterNodePredicate<Row = any>(input: {
-  spec: MemoryFilterSpec<Row>;
-  node: FilterNode;
-  resolveDate?: DateFilterResolver;
-  dialect?: MemoryDialect;
-}): { predicate: FilterPredicate<Row> } {
-  const { where } = compileFilterNode({
+export function buildFilterNodePredicate<
+  Row = any,
+  M extends UnknownMode = "drop",
+  L extends FilterLimits | undefined = undefined,
+>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & { unknown: M; limits?: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, M, L>;
+export function buildFilterNodePredicate<Row = any, L extends FilterLimits | undefined = undefined>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits: L },
+): FilterOutcome<{ predicate: FilterPredicate<Row> }, "drop", L>;
+export function buildFilterNodePredicate<Row = any>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & { unknown?: "drop"; limits?: undefined },
+): { predicate: FilterPredicate<Row> };
+export function buildFilterNodePredicate<Row = any>(
+  input: {
+    spec: MemoryFilterSpec<Row>;
+    node: FilterNode;
+    resolveDate?: DateFilterResolver;
+    dialect?: MemoryDialect;
+  } & StrictnessOptions,
+): unknown {
+  const run = runCompileFilterNode({
+    unknown: input.unknown,
+    limits: input.limits,
     spec: kindsOf(input.spec),
     node: input.node,
     resolveDate: input.resolveDate,
   });
 
-  return {
+  return shapeOutcome(input, run, (where) => ({
     predicate: toFilterPredicate({ where, paths: pathsOf(input.spec), dialect: input.dialect }),
-  };
+  }));
 }
 
 /**

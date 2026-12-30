@@ -12,6 +12,7 @@
 import * as v from "valibot";
 
 import type { FilterNode } from "./types.ts";
+import { FILTER_DEPTH_MESSAGE, isWithinFilterDepth } from "./strict.ts";
 import { PlainDateTimeSchema } from "../temporal-schemas.ts";
 import { isValidTimeZone } from "../valibot-utils.ts";
 import {
@@ -370,6 +371,8 @@ export const SortSchema = v.array(SortItemSchema);
 /**
  * Recursive and/or/not tree (the model's `FilterNode`), annotated as
  * `v.GenericSchema<FilterNode>` for recursion without a cast.
+ * A tree nested deeper than `MAX_FILTER_DEPTH` (100) levels fails validation
+ * before the recursive part runs, so a hostile body can't overflow the stack.
  *
  * @example
  * ```ts
@@ -392,11 +395,17 @@ export const SortSchema = v.array(SortItemSchema);
  * // → false (unknown connective)
  * ```
  */
-export const FilterNodeSchema: v.GenericSchema<FilterNode> = v.lazy(() =>
+export const FilterNodeSchema: v.GenericSchema<FilterNode> = v.pipe(
+  // measured iteratively first: past MAX_FILTER_DEPTH the recursive tree below never runs
+  v.custom<FilterNode>(isWithinFilterDepth, FILTER_DEPTH_MESSAGE),
+  v.lazy(() => FilterNodeTree),
+);
+
+const FilterNodeTree: v.GenericSchema<FilterNode> = v.lazy(() =>
   v.variant("type", [
     v.object({ type: v.literal("column"), field: v.string(), filter: FieldFilterSchema }),
-    v.object({ type: v.literal("and"), nodes: v.array(FilterNodeSchema) }),
-    v.object({ type: v.literal("or"), nodes: v.array(FilterNodeSchema) }),
-    v.object({ type: v.literal("not"), node: FilterNodeSchema }),
+    v.object({ type: v.literal("and"), nodes: v.array(FilterNodeTree) }),
+    v.object({ type: v.literal("or"), nodes: v.array(FilterNodeTree) }),
+    v.object({ type: v.literal("not"), node: FilterNodeTree }),
   ]),
 );
